@@ -33,6 +33,17 @@ decide patch vs. minor before pushing.
 
 ---
 
+## [Unreleased]
+
+### Added
+- `scene3d`: a `ball_bearing` primitive, one part of a deep groove ball bearing (rings, balls,
+  crown cage, seals in a recess of the outer ring), with an optional cut-away sector, for
+  exploded and sectioned bearing views.
+- `sketch_extra`: subtle CSS animation of saved figures: `tagged` gives the artists drawn in a
+  block SVG ids, `svg_xy`/`svg_dx` map data coordinates to SVG units, `svg_animate` appends
+  keyframes (with a reduced-motion guard), `svg_style` sets inline styles by id prefix;
+  `bearing_section(tag=...)` tags rings and rolling elements.
+
 ## [0.28.0] - 2026-11-09
 
 ### Added

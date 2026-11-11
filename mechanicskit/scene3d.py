@@ -331,6 +331,79 @@ def bar_link(points, w, h, normal, round_ends=True):
     return s.clean()
 
 
+@primitive
+def ball_bearing(part, r_in, r_out, B, x0=0.0, n=9, cut=None, angle0=90.0, side=None):
+    """One part of a deep groove ball bearing on the x axis, its mid-plane at x = x0:
+    ``part`` is ``"outer"``, ``"inner"``, ``"balls"``, ``"cage"`` (a crown cage, its
+    pockets open towards -x) or ``"seals"`` (one on each side, or only the one on
+    ``side`` -1 or +1). Give each part its own
+    entry and colour; the same arguments with different ``x0`` draw an exploded view.
+
+    The proportions are those of ``sketch_extra.bearing_geometry``, so a 3D bearing
+    matches the 2D sections of the same size. ``n`` balls sit on the pitch circle, the
+    first at ``angle0`` degrees, measured about +x from +y towards +z. ``cut = [a0, a1]``
+    removes that sector (same angles) from every part: ``[90, 270]`` cuts away the
+    half on the -y side, a half section for a viewer on -y. Balls whose centres lie
+    inside the sector are left out whole.
+    """
+    h = r_out - r_in
+    r_m = r_in + h/2
+    rb = min(0.28*h, 0.38*B)
+    rn = 1.04*rb                     # groove radius, the ball's osculation
+    sh = 0.38*rb                     # the ring shoulders, from the pitch circle
+    fil = 0.06*min(h, B)             # the chamfer r of the ring corners
+    span = 360.0 if cut is None else 360.0 - (cut[1] - cut[0])
+    start = 0.0 if cut is None else cut[1]
+
+    def rev(profile):
+        s = b.revolve(profile, b.Axis.X, span)
+        s = s.rotate(b.Axis.X, start) if start else s
+        return s.moved(b.Location((x0, 0, 0)))
+
+    def ring(r0, r1, corner_r):
+        sk_ = b.Rectangle(B, r1 - r0).moved(b.Location((0, (r0 + r1)/2)))
+        corners = [v for v in sk_.vertices() if abs(v.Y - corner_r) < 1e-6]
+        sk_ = b.fillet(corners, fil)
+        return sk_ - b.Circle(rn).moved(b.Location((0, r_m)))
+
+    def inside(t):
+        return cut is not None and cut[0] < (t % 360) < cut[1]
+
+    n = int(n)
+    angles = [angle0 + 360.0*k/n for k in range(n)]
+    centres = [(x0, r_m*np.cos(np.radians(t)), r_m*np.sin(np.radians(t))) for t in angles]
+    t_seal, e_seal = 0.07*B, 0.06*B                 # seal thickness, its set-back from the face
+    r_seal = r_m + sh + 0.3*(r_out - r_m - sh)      # the seal's rim, in a recess of the outer ring
+    if part == "outer":
+        prof = ring(r_m + sh, r_out, r_out)
+        for sd in (-1, 1):                          # the recesses that hold the seals
+            w = e_seal + t_seal
+            prof = prof - b.Rectangle(w, r_seal - r_m).moved(
+                b.Location((sd*(B/2 - w/2), (r_seal + r_m)/2)))
+        return rev(prof)
+    if part == "inner":
+        return rev(ring(r_in, r_m - sh, r_in))
+    if part == "balls":
+        return [b.Solid.make_sphere(rb, b.Plane(origin=c))
+                for t, c in zip(angles, centres) if not inside(t)]
+    if part == "cage":
+        w0, w1 = -0.55*rb, 1.45*rb   # the band, its rim on the +x side of the balls
+        band = b.Rectangle(w1 - w0, 0.6*sh*2).moved(b.Location(((w0 + w1)/2, r_m)))
+        s = rev(band)
+        for c in centres:
+            s = s - b.Solid.make_sphere(1.08*rb, b.Plane(origin=c))
+        return list(s.solids())
+    if part == "seals":
+        out = []
+        r0 = r_m - sh + 0.04*h                      # the lip, just clear of the inner ring
+        for sd in ((-1, 1) if side is None else (side,)):
+            xc = sd*(B/2 - e_seal - t_seal/2)
+            plate = b.Rectangle(t_seal, r_seal - r0).moved(b.Location((xc, (r_seal + r0)/2)))
+            out.append(rev(plate))
+        return [s for p in out for s in p.solids()]
+    raise ValueError(f"ball_bearing: unknown part {part!r}")
+
+
 def _arg(v, P):
     """A part argument: evaluated if it is an expression, kept as is if it is a word ("+z")."""
     try:

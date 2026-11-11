@@ -34,6 +34,7 @@ change carried back into the script, which stays the source of truth:
    nothing; then delete the ``.edited.svg``.
 """
 import copy
+from contextlib import nullcontext as _nullcontext
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -1329,7 +1330,7 @@ def bearing_geometry(kind, r_in, r_out, B, alpha=None, ribs='NU', inner=True):
 
 def bearing_section(ax, x, r_in, r_out, B, kind='deep_groove', direction=1, alpha=None,
                     ribs='NU', inner=True, axis_y=0.0, halves=(1, -1), contact=0.0,
-                    ring_color=sk.STEEL, angle=0.0, tilt=0.0, zorder=4):
+                    ring_color=sk.STEEL, angle=0.0, tilt=0.0, zorder=4, tag=None):
     """A rolling or plain bearing cut along the shaft axis.
 
     The bearing sits with its mid-plane at ``x`` and its axis at ``axis_y``; ``r_in``
@@ -1356,7 +1357,14 @@ def bearing_section(ax, x, r_in, r_out, B, kind='deep_groove', direction=1, alph
     reaching that far either side of each rolling element. Returns the load lines
     in drawing coordinates as (point, unit direction) pairs, upper half first, so a
     figure can extend them to the axis.
+
+    ``tag`` names the parts for an animation (see ``tagged``): the outer ring gets the
+    SVG ids ``{tag}out-NN``, the inner ring ``{tag}in-NN`` and the rolling elements
+    ``{tag}roll-NN``.
     """
+    def part(name):
+        return tagged(ax, f'{tag}{name}') if tag else _nullcontext()
+
     flip = direction if kind != 'tapered' else -direction
     if kind == 'thrust_ball':
         flip = direction
@@ -1375,16 +1383,18 @@ def bearing_section(ax, x, r_in, r_out, B, kind='deep_groove', direction=1, alph
         face = BRONZE if kind == 'plain' else ring_color
         for k, poly in enumerate(g['rings']):
             R = R_all if k == 0 else R_in
-            sk.body(ax, [T(p, R=R) for p in poly], facecolor=face, edgecolor=sk.EDGE,
-                    zorder=zorder)
+            with part('out' if k == 0 else 'in'):
+                sk.body(ax, [T(p, R=R) for p in poly], facecolor=face, edgecolor=sk.EDGE,
+                        zorder=zorder)
         for p, q in g['lines']:
             P, Q = T(p), T(q)
             ax.plot([P[0], Q[0]], [P[1], Q[1]], color=sk.EDGE, lw=sk.LW, zorder=zorder + 0.1)
-        for c, r in g['balls']:
-            sphere(ax, T(c), r, stops=BALL_STOPS, zorder=zorder + 0.2)
-        for poly, t in g['rollers']:
-            shade(ax, [T(p) for p in poly], ROLLER_STOPS, sk.normal(Td(t)),
-                  zorder=zorder + 0.2)
+        with part('roll'):
+            for c, r in g['balls']:
+                sphere(ax, T(c), r, stops=BALL_STOPS, zorder=zorder + 0.2)
+            for poly, t in g['rollers']:
+                shade(ax, [T(p) for p in poly], ROLLER_STOPS, sk.normal(Td(t)),
+                      zorder=zorder + 0.2)
         for c, d in g['contact']:
             P, D = T(c), sk.unit(Td(d))
             out.append((P, D))
@@ -1783,3 +1793,71 @@ def timing_belt_strip(n, p, h, b, A, thickness, R=0.0, x0=0.0, y0=0.0):
     xs = np.r_[xs, x0 + n*p, x0 + n*p, x0]
     ys = np.r_[ys, y0, y0 + thickness - h, y0 + thickness - h]
     return np.c_[xs, ys]
+
+
+# --- subtle animations inside a saved SVG ------------------------------------------
+# A figure saved with save_svg can carry CSS keyframes in a <style> element: browsers run
+# them when the SVG is shown as an image, and a PDF or a print gets the still drawing.
+# Draw the moving parts inside ``tagged`` so that their SVG groups share an id prefix,
+# then add the rules with ``svg_animate``; ``svg_xy`` and ``svg_dx`` turn data
+# coordinates into the SVG units the rules need.
+
+from contextlib import contextmanager as _contextmanager
+
+
+@_contextmanager
+def tagged(ax, name):
+    """Give every artist drawn on ``ax`` inside the block the SVG id ``name-NN``, so
+    that CSS can select them together as ``[id^="name-"]``."""
+    before = set(map(id, ax.get_children()))
+    yield
+    n = 0
+    for art in ax.get_children():
+        if id(art) not in before:
+            art.set_gid(f'{name}-{n:02d}')
+            n += 1
+
+
+def _svg_axes(path, ax_index=0):
+    root = ET.parse(path).getroot()
+    meta = root.find(f'{{{SVG_NS}}}metadata[@id="{RT_META_ID}"]')
+    return _json.loads(meta.text)['axes'][ax_index]
+
+
+def svg_xy(path, p, ax_index=0):
+    """The SVG user coordinates of the data point ``p`` in a file written by save_svg."""
+    a = _svg_axes(path, ax_index)
+    return (a['scale'][0]*p[0] + a['offset'][0], a['scale'][1]*p[1] + a['offset'][1])
+
+
+def svg_dx(path, d, ax_index=0):
+    """A data length along x as SVG user units (the y scale is negative in SVG)."""
+    return _svg_axes(path, ax_index)['scale'][0]*d
+
+
+def svg_animate(path, css, reduced_motion=True):
+    """Append the CSS ``css`` (keyframes and rules on ``[id^=...]`` selectors) to the SVG
+    at ``path``. With ``reduced_motion`` the rules apply only to readers who have not
+    asked their system for reduced motion."""
+    ET.register_namespace('', SVG_NS)
+    ET.register_namespace('xlink', XLINK_NS)
+    tree = ET.parse(path)
+    style = ET.Element(f'{{{SVG_NS}}}style', {'id': 'animation'})
+    style.text = ('@media (prefers-reduced-motion: no-preference) {\n' + css + '\n}'
+                  if reduced_motion else css)
+    tree.getroot().insert(0, style)
+    tree.write(path, xml_declaration=True, encoding='utf-8')
+
+
+def svg_style(path, prefix, style):
+    """Set the inline ``style`` on every SVG group whose id starts with ``prefix``: the
+    still state of an animated part, for example ``opacity:0`` for a part that only
+    the animation shows. A CSS animation overrides an inline style while it runs."""
+    ET.register_namespace('', SVG_NS)
+    ET.register_namespace('xlink', XLINK_NS)
+    tree = ET.parse(path)
+    for g in tree.getroot().iter(f'{{{SVG_NS}}}g'):
+        if g.get('id', '').startswith(prefix):
+            g.set('style', style)
+    tree.write(path, xml_declaration=True, encoding='utf-8')
+

@@ -203,6 +203,7 @@ Each part has an `id`, a primitive `kind`, a `color` (a palette name or any matp
 | `bar_link` | `points, w, h, normal, round_ends` | rectangular link through a polyline, rounded at the joints; with two points and `round_ends: false`, a plain block in any orientation |
 | `wire` | `points, r` | bent round wire or rope through a polyline, smooth at the bends |
 | `knob` | `p, dir, r, L` | clamp knob, bolt head or eye: a shaft with a domed end |
+| `ball_bearing` | `part, r_in, r_out, B, x0, n, cut, angle0, side` | one part of a deep groove ball bearing on the $x$ axis (`outer`, `inner`, `balls`, `cage`, `seals`), proportions as `bearing_geometry`; `cut` removes a sector for a section; one entry per part, several `x0` for an exploded view |
 | `step` | `path` | every solid in a STEP file, in the file's own coordinates: a part modelled in CAD |
 
 The palette names are `steel` (`sk.STEEL`, machine parts), `body` (`sk.BODY`, links and arms), `block`, `rope`, `mass` and `ground`. These follow the book's figure standard in `docs/figures.md`.
