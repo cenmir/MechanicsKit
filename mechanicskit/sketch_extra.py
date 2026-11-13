@@ -1835,10 +1835,11 @@ def svg_dx(path, d, ax_index=0):
     return _svg_axes(path, ax_index)['scale'][0]*d
 
 
-def svg_animate(path, css, reduced_motion=True):
+def svg_animate(path, css, reduced_motion=False):
     """Append the CSS ``css`` (keyframes and rules on ``[id^=...]`` selectors) to the SVG
-    at ``path``. With ``reduced_motion`` the rules apply only to readers who have not
-    asked their system for reduced motion."""
+    at ``path``. The animation runs for every reader by default; with ``reduced_motion``
+    the rules apply only to readers who have not asked their system for reduced motion,
+    and the figure stays still for the rest."""
     ET.register_namespace('', SVG_NS)
     ET.register_namespace('xlink', XLINK_NS)
     tree = ET.parse(path)

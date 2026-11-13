@@ -35,6 +35,11 @@ decide patch vs. minor before pushing.
 
 ## [Unreleased]
 
+### Changed
+- `svg_animate`: `reduced_motion` now defaults to `False`, so figure animations run for
+  every reader, including those whose system asks for reduced motion. Pass
+  `reduced_motion=True` to keep the old guard.
+
 ### Added
 - `scene3d`: a `ball_bearing` primitive, one part of a deep groove ball bearing (rings, balls,
   crown cage, seals in a recess of the outer ring), with an optional cut-away sector, for
