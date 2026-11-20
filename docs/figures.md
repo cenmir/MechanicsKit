@@ -98,12 +98,13 @@ Inkscape is optional and only needed for the hand-edit round trip. Importing
 | `shaded_bar(ax, p0, p1, width, stops)` | a round-ended bar shaded across its thickness, like a cylinder |
 | `shaded_rect(ax, xy, w, h, stops, axis)` | a rectangle shaded along x or y |
 | `hex_nut(ax, face, direction, e, m)` | a hex nut or bolt head from the side, across the corners: blue `NUT_STOPS` shading, face edges at ±e/4, 30° chamfer lines and arcs; the bolt end is a `sk.rounded_rect` under it |
+| `socket_screw(ax, face, direction, d, l, b=None, dk=None, k=None)` | an ISO 4762 socket head cap screw from the side: shaded head and shank, thread as a thin line at 0.85 d and a full line where it ends; `b` is the thread length at the end (M5: b = 22, dk = 8.5, k = 5) |
 | `bearing_section(ax, x, r_in, r_out, B, kind, direction, alpha, ...)` | a rolling or plain bearing cut along the shaft axis, both halves, rings solid, balls and rollers shaded: deep groove, angular, four-point, self-aligning, cylindrical (NU/N/NJ/NUP), needle, tapered, spherical roller, CARB, thrust ball, plain, linear ball; `contact=` draws the load lines and the call returns them; `angle=` turns it, `tilt=` tilts only the inner ring and rolling elements |
 | `bearing_end_view(ax, centre, r_in, r_out, n)` | a ball bearing seen along its axis |
 | `toothed_side(ax, x0, x1, N, r_tip, axis_y, r_pitch)` | a spur gear, a ring of dog teeth or a splined shaft seen from the side: shaded to the tip radius, the near tooth edges along the axis, the pitch line as a chain line (ISO 2203); meshing gears overlap by the tooth depth |
 | `stepped_shaft(ax, steps, axis_y, ends)` | a turned shaft from the side, one shaded, outlined cylinder per `(x0, x1, r)`, so every change of diameter shows its edge; `ends` as in `sk.bar_outline` for a cut piece |
 | `face_stress(ax, x, r, side, N, sigma)` | the normal stress on a cut face seen from the side: thin green arrows over the face, the resultant `N` on the axis, drawn positive out of the face (`side` +1 faces right) |
-| `section(ax, points, hatch=, mirror_y=)` | a cut face of a housing or cover: hatched in light grey under a black outline, optionally mirrored for the lower half |
+| `section(ax, points, hatch=, mirror_y=, mirror_x=)` | a cut face of a housing or cover: hatched in light grey under a black outline, optionally mirrored for the lower half (`mirror_y`) or the left half of an upright part (`mirror_x`) |
 | `retaining_ring(ax, x, r, w, h, internal=)` | a circlip in its groove on a shaft or in a bore |
 | `sk.ring_gear(ax, c, N, m, angle, rim)` | an internal gear; a space on +y at angle 0 |
 | `sk.planet_angle(N_s, N_p, psi, sun_angle)` | the angle that meshes a planet at psi with the sun; `sk.gear(..., warp=f)` bends a gear (flexspline) |
@@ -117,6 +118,7 @@ Inkscape is optional and only needed for the hand-edit round trip. Importing
 | `circled(ax, xy, text)` | a green number in a circle, to tag bodies in a free body diagram |
 | `HALO` | the white outline, for raw `ax.text`: `path_effects=HALO` |
 | `support_pin`, `support_roller`, `support_rollers`, `support_slider`, `pedestal`, `wall`, `hatched_wall`, `sliding_block`, `bracket` | supports and blocks on the gradient ground; `angle` turns the pin, roller and slider supports and the pedestal (`pedestal(..., angle=180)` is a lug hanging from a ceiling) |
+| `layer_lines(ax, patch, along, n)` | thin parallel lines clipped to a drawn part (`sk.body` returns it): print layers, plies, grain |
 | `i_beam(ax, p0, p1, h, tf)` | a rolled I-beam from the side: web shaded across the depth, flange bands `tf` thick along both faces |
 | `clevis(ax, pin, direction, w, L)` / `CLEVIS_STOPS` | a rod-end fork from the side, rounded about its pin, running `L` along `direction`; returns where the rod starts |
 | `clevis_rod(ax, p0, p1, d, w, L, ends)` | a tie rod or hanger between two pins, a clevis at each end, the rod in `CHROME_STOPS`; `ends=(True, False)` cuts it flat at `p1`, the stub in a free body diagram |
@@ -638,3 +640,13 @@ annotations in 3D, rendered through build123d and OpenCascade hidden-line remova
 an SVG in this standard. It needs `mechanicskit[cad]`. The method, the spec format and
 the agent loop are in [`docs/scene3d.qmd`](scene3d.qmd); the worked example is
 `examples/scene3d/winch.json`.
+
+## Technical drawings (ISO)
+
+Engineering drawings (views, sections, dimensions, title blocks, tolerance symbols) do
+not use this palette: they are black ISO drawings in paper millimetres, made with
+`mechanicskit.drawing`. Views and sections are computed from a build123d solid
+(`ortho_views`, `half_section_view`, `section_view`, `revolved` for turned parts), never
+drawn line by line. Save with `drawing.save`, not `save_svg`. Notes in
+[`docs/drawing.md`](drawing.md); test sheet `examples/drawing/symbols.py`; the book's
+figure scripts are in `~/mechanics/tools/drawings/`.

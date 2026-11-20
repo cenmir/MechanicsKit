@@ -217,6 +217,46 @@ def hex_nut(ax, face, direction, e, m, stops=NUT_STOPS, edgecolor=sk.EDGE, lw=sk
     return patch
 
 
+def socket_screw(ax, face, direction, d, l, b=None, dk=None, k=None, stops=STEEL_STOPS,
+                 edgecolor=sk.EDGE, lw=sk.LW, zorder=4):
+    """A socket head cap screw (ISO 4762) seen from the side, uncut.
+
+    ``face`` is the centre of the head's bearing face, on the axis, and the shank of
+    length ``l`` runs from it along ``direction``; the head stands on the other side.
+    ``d`` is the nominal diameter. ``b`` is the length of the thread at the end of
+    the shank (None: threaded to the head), drawn as in a technical drawing: a thin
+    line at the minor diameter, 0.85 d, and a full line where the thread ends.
+    ``dk`` and ``k`` are the head's diameter and height, by default 1.5 d and d;
+    an M5 screw has dk = 8.5. The head's outer edge is chamfered by d/10. Shank and
+    head are shaded across the axis with ``stops``. Returns the shank's patch.
+    """
+    dk = 1.5*d if dk is None else dk
+    k = d if k is None else k
+    b = l if b is None else b
+    u = sk.unit(np.asarray(direction, float))
+    v = sk.normal(u)
+    f = np.asarray(face, float)
+
+    def P(a, r):
+        return f + a*u + r*v
+
+    ch = d/10
+    shank = [P(0, -d/2), P(l - ch, -d/2), P(l, -d/2 + ch), P(l, d/2 - ch), P(l - ch, d/2),
+             P(0, d/2)]
+    patch = shade(ax, shank, stops, v, edgecolor=edgecolor, lw=lw, zorder=zorder)
+    head = [P(0, -dk/2), P(-k + ch, -dk/2), P(-k, -dk/2 + ch), P(-k, dk/2 - ch),
+            P(-k + ch, dk/2), P(0, dk/2)]
+    shade(ax, head, stops, v, edgecolor=edgecolor, lw=lw, zorder=zorder)
+    r_m = 0.85*d/2
+    for r in (-r_m, r_m):
+        pts = np.array([P(l - b, r), P(l - ch, r)])
+        ax.plot(pts[:, 0], pts[:, 1], color=edgecolor, lw=0.6*lw, zorder=zorder + 0.02)
+    if b < l:
+        pts = np.array([P(l - b, -d/2), P(l - b, d/2)])
+        ax.plot(pts[:, 0], pts[:, 1], color=edgecolor, lw=lw, zorder=zorder + 0.02)
+    return patch
+
+
 # --- supports -----------------------------------------------------------------------
 #
 # Each is drawn with the gradient ground above. ``angle`` turns a support about the
@@ -1416,14 +1456,21 @@ def retaining_ring(ax, x, r, w, h, axis_y=0.0, internal=False, halves=(1, -1),
 
 
 def section(ax, points, facecolor=SECTION, hatch='////', hatch_color='0.55',
-            zorder=2, mirror_y=None):
+            zorder=2, mirror_y=None, mirror_x=None):
     """A cut face of a housing, a cover or a spacer: ``points`` filled and hatched,
     the hatch in a lighter grey than the black outline. ``mirror_y`` draws the mirror
-    image about the line y = mirror_y as well, for the lower half of a turned part."""
+    image about the line y = mirror_y as well, for the lower half of a turned part;
+    ``mirror_x`` the mirror image about the line x = mirror_x, for the left half of a
+    part whose axis stands upright. The mirrored half keeps the hatch direction, as a
+    drawing does."""
     polys = [np.asarray(points, float)]
     if mirror_y is not None:
         m = polys[0].copy()
         m[:, 1] = 2*mirror_y - m[:, 1]
+        polys.append(m)
+    if mirror_x is not None:
+        m = polys[0].copy()
+        m[:, 0] = 2*mirror_x - m[:, 0]
         polys.append(m)
     for pts in polys:
         ax.add_patch(Polygon(pts, closed=True, facecolor=facecolor, edgecolor=hatch_color,
@@ -1530,6 +1577,27 @@ def grid(ax, xlim, ylim, step=1, color='0.85', lw=0.6, zorder=0):
         for k in np.arange(np.ceil(lo/step - 1e-9), np.floor(hi/step + 1e-9) + 1)*step:
             xs, ys = ([k, k], ylim) if vertical else (xlim, [k, k])
             ax.plot(xs, ys, color=color, lw=lw, zorder=zorder)
+
+
+def layer_lines(ax, patch, along='x', n=20, color='#a8875a', lw=0.5, zorder=None):
+    """Thin parallel lines inside a drawn part, clipped to its outline: the print layers of
+    a 3D printed part, the plies of a laminate, the fibres of wood.
+
+    ``patch`` is the part as drawn (what ``sk.body`` returns); ``along`` is ``'x'`` or
+    ``'y'``, the direction the lines run; ``n`` lines are spread evenly across the part's
+    extent, the two on its edges left out. They sit just above the part unless ``zorder``
+    is given.
+    """
+    pts = patch.get_xy()
+    (x0, y0), (x1, y1) = pts.min(axis=0), pts.max(axis=0)
+    z = patch.get_zorder() + 0.5 if zorder is None else zorder
+    lines = []
+    for c in np.linspace(y0 if along == 'x' else x0, y1 if along == 'x' else x1, n)[1:-1]:
+        xs, ys = ([x0, x1], [c, c]) if along == 'x' else ([c, c], [y0, y1])
+        ln, = ax.plot(xs, ys, color=color, lw=lw, zorder=z)
+        ln.set_clip_path(patch)
+        lines.append(ln)
+    return lines
 
 
 def region(ax, pts, color, alpha=0.25, facecolor=None, ls='-', lw=1.2, zorder=2):

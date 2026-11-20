@@ -35,12 +35,38 @@ decide patch vs. minor before pushing.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-11-20
+
 ### Changed
+- `section`: `mirror_x=` draws the mirror image about a vertical line as well, for the
+  left half of a part whose axis stands upright (a damper body, a seal cartridge).
 - `svg_animate`: `reduced_motion` now defaults to `False`, so figure animations run for
   every reader, including those whose system asks for reduced motion. Pass
   `reduced_motion=True` to keep the old guard.
 
 ### Added
+- `sketch_extra.layer_lines(ax, patch, along, n)`: thin parallel lines clipped to a drawn
+  part, for the layers of a printed part, the plies of a laminate or the grain of wood.
+- `sketch_extra.socket_screw(ax, face, direction, d, l, b=None, dk=None, k=None)`: an ISO 4762
+  socket head cap screw from the side, shaded, with its thread drawn as in a technical
+  drawing (thin line at the minor diameter, full line where the thread ends); for a bolt
+  that is also a damper rod.
+- `drawing`: technical drawings to ISO in paper millimetres. Sheet frame with grid
+  reference and centring marks (ISO 5457), title block (ISO 7200), revision table, ISO 128-2
+  line types, dimensions (linear, chain, baseline, diameter, radius, angle, tolerances and
+  fits; ISO 129-1), leaders, hatching (ISO 128-3), cutting planes, view labels, detail circles,
+  break lines, projection symbols (ISO 5456-2), surface texture (ISO 21920-1), geometrical
+  tolerance frames and datums (ISO 1101, ISO 5459), item balloons and parts lists (ISO 6433,
+  ISO 7573), thread representation (ISO 6410). `ortho_views`, `layout`, `draw_view` and
+  `section_view` compute first- or third-angle views and sections of a build123d solid with
+  OpenCascade hidden-line removal, centre marks and centre lines from its cylindrical faces.
+  Test sheet in `examples/drawing/symbols.py`, notes in `docs/drawing.md`.
+  `half_section_view` (a quarter removed, the symmetry edge dropped), `revolved` (turned
+  parts from an axial profile), `dim_ordinate` (simplified baseline with origin circle),
+  termination kinds (`TERMINATOR`: filled, closed, open, oblique, dot), `dim(style='ted'|
+  'aux'|'nts', half=True)`, `hatch(solid=True)` for thin walls. Hidden-line output is
+  cleaned: edges seen edge on become one segment, collinear segments merge, hidden parts
+  covered by visible lines are dropped. Centre lines cross on long dashes.
 - `scene3d`: a `ball_bearing` primitive, one part of a deep groove ball bearing (rings, balls,
   crown cage, seals in a recess of the outer ring), with an optional cut-away sector, for
   exploded and sectioned bearing views.

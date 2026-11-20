@@ -45,6 +45,7 @@ from .arrow import arrow
 from .truss import draw_truss, animate_truss, pin_support, roller_support
 from . import sketch
 from . import sketch_extra
+from . import drawing
 from . import fits
 from . import friction
 from . import gears
@@ -56,7 +57,7 @@ from .animation_utils import to_responsive_html
 from .markdown import md, Markdown
 
 # Version information
-__version__ = '0.28.0'
+__version__ = '0.29.0'
 
 def version():
     """
@@ -164,7 +165,7 @@ __all__ = [
     'version',
     'arrow',
     'draw_truss', 'animate_truss', 'pin_support', 'roller_support',
-    'sketch', 'sketch_extra', 'breadboard',
+    'sketch', 'sketch_extra', 'drawing', 'breadboard',
     'quick_ref',
     'to_responsive_html',
     'md', 'Markdown',
