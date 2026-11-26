@@ -35,6 +35,8 @@ decide patch vs. minor before pushing.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-11-26
+
 ### Added
 - `wiring.perfboard`, `wiring.solder_joint`, `wiring.stranded_wire`: close-ups of solder
   joints seen from above: a patch of perfboard with tinned rings, a through-hole solder
