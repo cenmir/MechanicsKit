@@ -46,9 +46,9 @@ from matplotlib.patches import Circle, FancyBboxPatch, Polygon, Rectangle
 
 __all__ = [
     "canvas", "Breadboard", "WIRE_COLORS", "LED_COLORS",
-    "led", "resistor", "resistor_bands", "wire", "lead", "cable",
+    "led", "resistor", "resistor_bands", "potentiometer", "wire", "lead", "cable",
     "lab_supply", "battery_9v", "usb_breakout", "multimeter", "probe",
-    "esp32_devkit", "ESP32_LEFT", "ESP32_RIGHT", "ESP32_GPIO", "ESP32_CLASSES",
+    "esp32_devkit", "esp32_on_two_boards", "ESP32_LEFT", "ESP32_RIGHT", "ESP32_GPIO", "ESP32_CLASSES",
     "callout", "esp32_pinout", "led_pinout",
 ]
 
@@ -229,25 +229,51 @@ class Breadboard:
     column of rows f to j; the centre gap separates the two halves. Each rail is
     connected along its whole length. The board is drawn on creation; the methods
     place parts with their legs in named holes (see the module docstring).
+
+    ``rails`` keeps ``'both'`` rail pairs, only the ``'top'`` or ``'bottom'`` pair, or
+    ``'none'``. ``split_rails=True`` (full boards) cuts every rail in the middle, as on
+    many 830-hole boards: the red and blue lines break, and the two halves are separate
+    until a jumper joins them (``split_col`` is the empty column at the cut). Two boards with the rails between them removed, ``origin`` 21 units
+    apart, put row j of the upper board and row a of the lower one an inch apart, so
+    an ESP32 DevKit straddles both and keeps free holes beside each pin column.
     """
 
-    def __init__(self, ax, size="half", origin=(0, 0), labels=True, zorder=1):
+    def __init__(self, ax, size="half", origin=(0, 0), labels=True, rails="both", zorder=1,
+                 split_rails=False):
         self.ax = ax
         self.ncol = {"half": 30, "full": 63}[size] if isinstance(size, str) else int(size)
         self.o = _xy(origin)
         self.z = zorder
+        if rails not in ("both", "top", "bottom", "none"):
+            raise ValueError("rails must be 'both', 'top', 'bottom' or 'none'")
+        self.rails = [r for r in RAILS
+                      if rails == "both" or (rails == "top" and r[0] == "T")
+                      or (rails == "bottom" and r[0] == "B")]
         span = 10*6 - 1 if self.ncol > 40 else 5*6 - 1
         start = (self.ncol - span)//2 + 1 if self.ncol > 40 else 2
         ngroups = 10 if self.ncol > 40 else 5
         self.rail_cols = [start + 6*g + i for g in range(ngroups) for i in range(5)]
+        # the cut sits in the empty column between the two middle groups of five
+        self.split_col = start + 6*(ngroups//2) - 1 if split_rails else None
         self._draw(labels)
+
+    def _rail_spans(self, half=None):
+        """(first, last) rail columns of each connected stretch, or of one ``half``
+        (``'left'``/``'right'``) of a split rail."""
+        c0, c1 = self.rail_cols[0], self.rail_cols[-1]
+        if self.split_col is None:
+            return [(c0, c1)]
+        left, right = (c0, self.split_col - 1), (self.split_col + 1, c1)
+        return {None: [left, right], "left": [left], "right": [right]}[half]
 
     # coordinates
     @property
     def extent(self):
         """(x0, x1, y0, y1) of the board outline."""
+        top = 9.4 if "T+" in self.rails else 5.5
+        bottom = -12.4 if "B+" in self.rails else -8.5
         return (self.o[0] - 2.3, self.o[0] + self.ncol + 2.3,
-                self.o[1] - 12.4, self.o[1] + 9.4)
+                self.o[1] + bottom, self.o[1] + top)
 
     def hole(self, name):
         """The centre of hole ``'a12'``."""
@@ -258,6 +284,8 @@ class Breadboard:
 
     def rail(self, rail, col):
         """The hole of rail ``'T+'``, ``'T-'``, ``'B+'`` or ``'B-'`` at column ``col``."""
+        if rail not in self.rails:
+            raise ValueError(f"this board has no rail {rail}")
         if col not in self.rail_cols:
             raise ValueError(f"rail {rail} has no hole at column {col}; "
                              f"holes at {self.rail_cols}")
@@ -284,7 +312,7 @@ class Breadboard:
         _rrect(ax, (x0, y0), x1 - x0, y1 - y0, 0.6, BOARD, BOARD_EDGE, 1.0, self.z)
         # centre gap, and the grooves that separate the rails from the field
         _rrect(ax, (x0 + 0.6, o[1] - 1.85), x1 - x0 - 1.2, 0.7, 0.2, GAP, zorder=self.z + 0.01)
-        for yc in (5.85, -8.85):
+        for yc in [y for y, r in ((5.85, "T+"), (-8.85, "B+")) if r in self.rails]:
             ax.add_patch(Rectangle((x0 + 0.6, o[1] + yc - 0.06), x1 - x0 - 1.2, 0.12,
                                    facecolor=GAP, edgecolor="none", zorder=self.z + 0.01))
         s = 0.42
@@ -292,17 +320,22 @@ class Breadboard:
             for r, y in ROWS.items():
                 ax.add_patch(Rectangle(o + (c - s/2, y - s/2), s, s, facecolor=HOLE,
                                        edgecolor="none", zorder=self.z + 0.02))
-        for name, y in RAILS.items():
+        for name in self.rails:
+            y = RAILS[name]
             for c in self.rail_cols:
                 ax.add_patch(Rectangle(o + (c - s/2, y - s/2), s, s, facecolor=HOLE,
                                        edgecolor="none", zorder=self.z + 0.02))
-        # rail lines: red beside +, blue beside −, on the outer side of each rail
-        xa, xb = o[0] + self.rail_cols[0] - 0.8, o[0] + self.rail_cols[-1] + 0.8
+        # rail lines: red beside +, blue beside −, on the outer side of each rail;
+        # a split rail has its line broken at the cut
         for name, dy in (("T-", 0.62), ("T+", -0.62), ("B-", 0.62), ("B+", -0.62)):
+            if name not in self.rails:
+                continue
             y = o[1] + RAILS[name] + dy
             col = RAIL_RED if name[1] == "+" else RAIL_BLUE
-            ax.add_line(Line2D([xa, xb], [y, y], lw=0.09*_pt(ax), color=col,
-                               zorder=self.z + 0.03, solid_capstyle="butt"))
+            for ca, cb in self._rail_spans():
+                ax.add_line(Line2D([o[0] + ca - 0.8, o[0] + cb + 0.8], [y, y],
+                                   lw=0.09*_pt(ax), color=col, zorder=self.z + 0.03,
+                                   solid_capstyle="butt"))
             sign = "+" if name[1] == "+" else "−"
             for x in (x0 + 1.0, x1 - 1.0):
                 _text(ax, (x, o[1] + RAILS[name]), sign, 1.0, col, weight="bold",
@@ -317,19 +350,33 @@ class Breadboard:
                 for x in (x0 + 1.0, x1 - 1.0):
                     _text(ax, (x, o[1] + y), r, 0.66, "#8a8a8a", zorder=self.z + 0.04)
 
-    def highlight_strip(self, name, color="#7cc242", alpha=0.45, pad=0.42):
+    def highlight_strip(self, name, color="#7cc242", alpha=0.45, pad=0.42, half=None):
         """Shade the holes connected to ``name``: a five-hole strip, or a whole rail
-        (``'T+'``, ``'B-'``, ...)."""
+        (``'T+'``, ``'B-'``, ...). On a split rail each half is shaded on its own;
+        ``half='left'`` or ``'right'`` shades one."""
         ax, o = self.ax, self.o
         if name[:2] in RAILS and len(name) == 2:
             y = o[1] + RAILS[name]
-            xa, xb = o[0] + self.rail_cols[0], o[0] + self.rail_cols[-1]
-            return _rrect(ax, (xa - pad, y - pad), xb - xa + 2*pad, 2*pad, pad*0.8,
-                          color, zorder=self.z + 0.015, alpha=alpha)
+            patches = []
+            for ca, cb in self._rail_spans(half):
+                xa, xb = o[0] + ca, o[0] + cb
+                patches.append(_rrect(ax, (xa - pad, y - pad), xb - xa + 2*pad, 2*pad,
+                                      pad*0.8, color, zorder=self.z + 0.015, alpha=alpha))
+            return patches if len(patches) > 1 else patches[0]
         pts = np.array([self.hole(h) for h in self.strip(name)])
         xa, ya, yb = pts[0, 0], pts[:, 1].min(), pts[:, 1].max()
         return _rrect(ax, (xa - pad, ya - pad), 2*pad, yb - ya + 2*pad, pad*0.8, color,
                       zorder=self.z + 0.015, alpha=alpha)
+
+    def bridge_rails(self, height=0.55):
+        """Short jumpers across the cut of every split rail on this board (red on +,
+        black on −), arched away from the neighbouring rail."""
+        if self.split_col is None:
+            return
+        c = self.split_col
+        for name in self.rails:
+            self.wire(f"{name}{c - 1}", f"{name}{c + 1}", "red" if name[1] == "+" else "black",
+                      route="arc", height=height if name in ("T-", "B-") else -height)
 
     # parts in holes
     def led(self, anode, cathode, color="red", lit=0.0, body_dir=None, **kw):
@@ -340,24 +387,37 @@ class Breadboard:
         """A resistor between two holes, its bands read from ``hole1``."""
         return resistor(self.ax, self.xy(hole1), self.xy(hole2), ohms, tol, **kw)
 
+    def pot(self, pin1, wiper, pin3, pos=0.5, body_dir=None, **kw):
+        """A potentiometer with its three legs in holes ``pin1``, ``wiper``, ``pin3``;
+        see ``potentiometer``."""
+        return potentiometer(self.ax, self.xy(pin1), self.xy(wiper), self.xy(pin3), pos,
+                             body_dir, **kw)
+
+    def button(self, a1, a2, b1, b2, pressed=False, **kw):
+        """A 6 mm push button with its legs in holes ``a1``, ``a2`` (one connected pair)
+        and ``b1``, ``b2`` (the other); see ``pushbutton``."""
+        return pushbutton(self.ax, self.xy(a1), self.xy(a2), self.xy(b1), self.xy(b2),
+                          pressed, **kw)
+
     def wire(self, hole1, hole2, color="red", route="straight", **kw):
         """A jumper wire between two holes; see ``wire`` for ``route``."""
         return wire(self.ax, self.xy(hole1), self.xy(hole2), color, route, **kw)
 
     def esp32(self, col, **kw):
-        """An ESP32 DevKit V1 straddling the gap: pins in rows b and j from column
-        ``col`` to ``col + 14``, antenna to the left, USB to the right.
+        """An ESP32 DevKit straddling the gap: pins in rows b and i from column ``col``
+        to ``col + 14``, antenna to the left, USB to the right.
 
-        Returns a dict pin name -> hole name (``'D23': 'b49'``); the free holes of the
-        strips above the pins are then ``'a49'`` and so on.
+        The board's edges lie over rows a and j, so no hole beside its pins is free;
+        ``esp32_on_two_boards`` gives free holes beside both pin columns. Returns a dict
+        pin name -> hole name (``'D23': 'b49'``).
         """
-        o = self.o + (col, (ROWS["b"] + ROWS["j"])/2)
+        o = self.o + (col, (ROWS["b"] + ROWS["i"])/2)
         esp32_devkit(self.ax, o, angle=90, **kw)
         holes = {}
         for k, n in enumerate(ESP32_RIGHT):
             holes.setdefault(n, f"b{col + k}")
         for k, n in enumerate(ESP32_LEFT):
-            holes.setdefault(n if n != "GND" else "GND2", f"j{col + k}")
+            holes.setdefault(n if n != "GND" else "GND2", f"i{col + k}")
         return holes
 
 
@@ -499,6 +559,145 @@ def resistor(ax, p1, p2, ohms=220, tol=5, body_len=2.7, zorder=5):
     sh = [F(x, y) for x, y in ((-0.9, 0.22), (0.9, 0.22), (0.9, 0.3), (-0.9, 0.3))]
     _poly(ax, sh, "white", zorder=zorder + 0.11, alpha=0.3)
     return {"centre": c, "bands": where, "colors": bands, "axis": u}
+
+
+# --- potentiometer ------------------------------------------------------------
+
+POT_TRAVEL = 300.0                              # degrees from stop to stop
+
+
+def potentiometer(ax, pin1, wiper, pin3, pos=0.5, body_dir=None, radius=3.15, lift=None,
+                  knob=True, labels=True, stops=True, turn=None, label_size=0.95,
+                  zorder=5):
+    """A 16 mm rotary potentiometer seen from the shaft end, its legs in ``pin1``,
+    ``wiper`` and ``pin3``.
+
+    The round metal can stands ``lift`` units (default ``radius + 0.5``) from the
+    line of the legs, in direction ``body_dir`` (default perpendicular to the legs,
+    upwards or to the right). Seen from the shaft with the legs at the bottom, pin 1
+    is on the left and turning clockwise moves the wiper from pin 1 to pin 3; the
+    drawing follows from the order of the three holes, so a body placed on the other
+    side of the legs is the part turned round, and the pointer turns the way it
+    would. ``pos`` from 0 (at pin 1) to 1 (at pin 3) sets the wiper, and the knob's
+    white pointer, over a travel of 300°. ``knob=False`` shows the bare knurled
+    shaft with its slot instead. ``labels`` numbers the legs 1, 2, 3; ``stops``
+    marks the two end stops on the can; ``turn='cw'`` or ``'ccw'`` adds an arrow
+    round the knob. Returns a dict with ``'centre'``, the pointer tip
+    ``'pointer'``, the leg ends ``'pin1'``, ``'wiper'``, ``'pin3'``, the label
+    positions ``'label1'`` to ``'label3'``, and the arrow head ``'turn'``.
+    """
+    A, W, B = _xy(pin1), _xy(wiper), _xy(pin3)
+    d = B - A
+    if body_dir is None:
+        n = _perp(d)
+        body_dir = n if (n[1] > 1e-9 or (abs(n[1]) < 1e-9 and n[0] > 0)) else -n
+    v = _unit(body_dir)
+    w = d - (d @ v)*v
+    u = _unit(w) if np.linalg.norm(w) > 1e-9 else _perp(v)
+    r = radius
+    lift = r + 0.5 if lift is None else lift
+    c = (A + B)/2 + lift*v
+    P = lambda x, y: c + x*u + y*v                # local: x from pin 1 to pin 3, y up
+    k = _pt(ax)
+    # legs: flat tabs from under the can down to the holes
+    for end in (A, W, B):
+        x = (end - c) @ u
+        top = P(0.85*x, -0.55*r)
+        _line(ax, [top, end], 0.36, LEG, zorder, edge=LEG_EDGE, cap="butt")
+        _rrect(ax, end - 0.17, 0.34, 0.34, 0.06, _dark(LEG, 0.3), zorder=zorder + 0.02)
+    # can, mounting bushing, stop marks
+    _circle(ax, c, r, "#b7bcc2", "#6f757b", 0.9, zorder + 0.1)
+    _circle(ax, c, 0.93*r, "#c9cdd2", zorder=zorder + 0.11)
+    _circle(ax, c, 0.62*r, "#a9aeb4", "#6f757b", 0.7, zorder + 0.12)
+    for kk in range(16):                           # thread of the bushing
+        a = 2*np.pi*kk/16
+        e = np.cos(a)*u + np.sin(a)*v
+        _line(ax, [c + 0.56*r*e, c + 0.62*r*e], 0.05, "#7d8389", zorder + 0.13, cap="butt")
+    ang = lambda p: np.radians(240.0 - POT_TRAVEL*p)
+    dirn = lambda a: np.cos(a)*u + np.sin(a)*v
+    if stops:
+        for p in (0.0, 1.0):
+            e = dirn(ang(p))
+            _line(ax, [c + 0.76*r*e, c + 0.9*r*e], 0.16, "#555b62", zorder + 0.13, cap="butt")
+    e = dirn(ang(pos))
+    if knob:
+        kr = 0.74*r
+        _circle(ax, c, kr, "#2b2f33", "#15171a", 0.9, zorder + 0.2)
+        for kk in range(28):                       # grip ridges
+            a = 2*np.pi*kk/28
+            g = np.cos(a)*u + np.sin(a)*v
+            _line(ax, [c + 0.86*kr*g, c + kr*g], 0.07, "#4a4f56", zorder + 0.21, cap="butt")
+        _circle(ax, c, 0.8*kr, "#383d42", zorder=zorder + 0.22)
+        _line(ax, [c + 0.25*kr*e, c + 0.95*kr*e], 0.28, "white", zorder + 0.23)
+        tip = c + 0.95*kr*e
+    else:
+        sr = 0.38*r
+        _circle(ax, c, sr, "#9aa0a6", "#5b6066", 0.8, zorder + 0.2)
+        for kk in range(20):
+            a = 2*np.pi*kk/20
+            g = np.cos(a)*u + np.sin(a)*v
+            _line(ax, [c + 0.8*sr*g, c + sr*g], 0.05, "#6f757b", zorder + 0.21, cap="butt")
+        _line(ax, [c - 0.9*sr*e, c + 0.9*sr*e], 0.12, "#4a4f56", zorder + 0.22, cap="butt")
+        tip = c + sr*e
+    out = {"centre": c, "pointer": tip, "pin1": A, "wiper": W, "pin3": B, "up": v}
+    for name, end in (("1", A), ("2", W), ("3", B)):
+        x = (end - c) @ u
+        out["label" + name] = end + 0.55*v + (0.75 if x >= 0 else -0.75)*u
+        if labels:
+            _text(ax, out["label" + name], name, label_size, INK, weight="bold",
+                  zorder=zorder + 0.3)
+    if turn in ("cw", "ccw"):
+        a0, a1 = (ang(0.15), ang(0.85)) if turn == "cw" else (ang(0.85), ang(0.15))
+        t = np.linspace(a0, a1, 60)
+        R = r + 0.75
+        arc = [c + R*dirn(a) for a in t]
+        _line(ax, arc[:-3], 0.2, INK, zorder + 0.3)
+        tang = _unit(arc[-1] - arc[-4])
+        nrm = _perp(tang)
+        head = arc[-1] + 0.35*tang
+        _poly(ax, [head, head - 0.9*tang + 0.45*nrm, head - 0.9*tang - 0.45*nrm], INK,
+              zorder=zorder + 0.31)
+        out["turn"] = head
+    return out
+
+
+def pushbutton(ax, a1, a2, b1, b2, pressed=False, cap="#222222", size=2.36, zorder=5):
+    """A 6 x 6 mm tactile push button seen from above, its four legs in ``a1``, ``a2``,
+    ``b1`` and ``b2``.
+
+    Inside the part, ``a1`` and ``a2`` are always connected, and so are ``b1`` and
+    ``b2``; pressing the button connects the two pairs. On a breadboard the part
+    usually straddles the centre gap with ``a1``, ``a2`` in rows e and f of one column
+    and ``b1``, ``b2`` two columns further, so that pressing joins the two columns.
+    The square body (``size`` units, 6 mm) is centred on the four holes; ``cap`` is the
+    colour of the round plunger, drawn sunk and darker when ``pressed``. Returns a dict
+    with ``'centre'`` and the four leg ends.
+    """
+    A1, A2, B1, B2 = _xy(a1), _xy(a2), _xy(b1), _xy(b2)
+    c = (A1 + A2 + B1 + B2)/4
+    u = _unit(B1 - A1)
+    v = _unit(A2 - A1)
+    h = size/2
+    P = lambda x, y: c + x*u + y*v
+    for end in (A1, A2, B1, B2):                  # legs: bent tabs from the body to the holes
+        x, y = (end - c) @ u, (end - c) @ v
+        _line(ax, [P(x, np.sign(y)*0.8*h), end], 0.3, LEG, zorder, edge=LEG_EDGE, cap="butt")
+        _rrect(ax, end - 0.17, 0.34, 0.34, 0.06, _dark(LEG, 0.3), zorder=zorder + 0.02)
+    body = [P(-h, -h), P(h, -h), P(h, h), P(-h, h)]
+    _poly(ax, body, "#2f3236", "#17191b", 0.9, zorder + 0.1)
+    plate = [P(-0.86*h, -0.86*h), P(0.86*h, -0.86*h), P(0.86*h, 0.86*h), P(-0.86*h, 0.86*h)]
+    _poly(ax, plate, "#c3c7cc", "#7d8389", 0.7, zorder + 0.11)
+    for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):   # the four rivets of the cover
+        _circle(ax, P(0.68*sx*h, 0.68*sy*h), 0.1, "#8f959b", zorder=zorder + 0.12)
+    r = 0.52*h
+    if pressed:
+        _circle(ax, c, r*1.04, "#5b6066", zorder=zorder + 0.13)
+        _circle(ax, c, 0.9*r, _dark(cap, 0.25), _dark(cap, 0.5), 0.8, zorder + 0.14)
+    else:
+        _circle(ax, c, r, cap, _dark(cap, 0.4), 0.8, zorder + 0.14)
+        _circle(ax, c - 0.18*r*u + 0.22*r*v, 0.35*r, _light(cap, 0.25), zorder=zorder + 0.15,
+                alpha=0.5)
+    return {"centre": c, "a1": A1, "a2": A2, "b1": B1, "b2": B2}
 
 
 # --- wires and cables ---------------------------------------------------------
@@ -881,16 +1080,18 @@ def probe(ax, tip, color="red", angle=-60.0, length=9.0, jack=None, jack_dir=(0,
     return end
 
 
-# --- ESP32 DevKit V1 ----------------------------------------------------------
+# --- ESP32 DevKit with USB-C --------------------------------------------------
 
-# The 30-pin DOIT ESP32 DEVKIT V1, antenna up, USB down, each column top to bottom.
+# The 30-pin ESP32 DevKit with USB-C of the lab kits (28 by 51.5 mm, header rows 0.9 inch
+# apart), antenna up, USB down, each column top to bottom, names as printed on the board.
 ESP32_LEFT = ["EN", "VP", "VN", "D34", "D35", "D32", "D33", "D25", "D26", "D27", "D14",
               "D12", "D13", "GND", "VIN"]
-ESP32_RIGHT = ["D23", "D22", "TX0", "RX0", "D21", "D19", "D18", "D5", "TX2", "RX2", "D4",
+ESP32_RIGHT = ["D23", "D22", "TX0", "RX0", "D21", "D19", "D18", "D5", "D17", "D16", "D4",
                "D2", "D15", "GND", "3V3"]
-ESP32_GPIO = {"VP": 36, "VN": 39, "TX0": 1, "RX0": 3, "TX2": 17, "RX2": 16,
-              **{f"D{k}": k for k in (2, 4, 5, 12, 13, 14, 15, 18, 19, 21, 22, 23, 25,
-                                      26, 27, 32, 33, 34, 35)}}
+ESP32_GPIO = {"VP": 36, "VN": 39, "TX0": 1, "RX0": 3,
+              **{f"D{k}": k for k in (2, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23,
+                                      25, 26, 27, 32, 33, 34, 35)}}
+ESP32_ROW_SPACING = 9                    # header rows 0.9 inch apart, in breadboard units
 # pin classes for the pinout: (colour, legend text)
 ESP32_CLASSES = {
     "power": ("#d32f2f", "power"),
@@ -917,69 +1118,170 @@ def _esp32_class(name):
     return "safe"
 
 
-def esp32_devkit(ax, origin, angle=0.0, labels=True, label_size=0.45, zorder=7):
-    """A 30-pin ESP32 DevKit V1 (DOIT), drawn in a frame turned by ``angle`` degrees.
+def esp32_devkit(ax, origin, angle=0.0, labels=True, label_size=0.3, zorder=7):
+    """The 30-pin ESP32 DevKit with USB-C of the lab kits, seen from above, drawn in a
+    frame turned by ``angle`` degrees.
 
-    In its own frame the board stands with the antenna up and the USB socket down;
-    the pin columns are at x = −5 and +5 (one inch apart), the top pins at y = 0 and
-    the bottom ones at y = −14, so ``origin`` is the midpoint between the two top
-    pins. ``angle=90`` lays it on a breadboard with the antenna to the left: the
-    right column then lies in row b and the left column in row j. ``labels`` prints
-    the pin names on the board. Returns a dict pin name -> page position, with the
+    The parts sit where they are on the board (28 by 51.5 mm): the module with its
+    antenna and metal can, the PWR and D2 LEDs under it, the AMS1117 regulator, the
+    CH340C USB chip, the two reset transistors, the EN and BOOT buttons and the USB-C
+    socket, seen from above as a metal shell. In its own frame the board stands with
+    the antenna up and the USB socket down; the pin columns are at x = -4.5 and +4.5
+    (0.9 inch apart), the top pins at y = 0 and the bottom ones at y = -14, so
+    ``origin`` is the midpoint between the two top pins. ``angle=90`` lays it with the
+    antenna to the left: the right column (D23 ... 3V3) is then the upper one.
+    ``labels`` prints the pin names. Returns a dict pin name -> page position, with the
     two ground pins as ``'GND'`` (right column) and ``'GND2'`` (left).
     """
     F = _Frame(origin, angle)
-    P = lambda a, b: F(a, b)
-    R = lambda pts: F.pts(pts)
-    rect = lambda x0, y0, w, h: R([(x0, y0), (x0 + w, y0), (x0 + w, y0 + h), (x0, y0 + h)])
-    # PCB
-    pcb = R(np.r_[_round_rect_pts(-5.57, -16.0, 11.14, 20.3, 0.5)])
-    _poly(ax, pcb, "#20262e", "#0d1014", 1.0, zorder)
-    # module: antenna part and metal can
-    _poly(ax, rect(-3.4, 1.2, 6.8, 3.0), "#1a3a2a", "#0d1014", 0.6, zorder + 0.01)
-    mean = [(-2.8, 1.6), (-2.8, 3.7), (-2.2, 3.7), (-2.2, 2.0), (-1.4, 2.0), (-1.4, 3.7),
-            (-0.6, 3.7), (-0.6, 2.0), (0.2, 2.0), (0.2, 3.7), (1.0, 3.7), (1.0, 2.0),
-            (1.8, 2.0), (1.8, 3.7), (2.6, 3.7)]
-    _line(ax, R(mean), 0.18, "#c9a227", zorder + 0.02, cap="butt", join="miter")
-    _poly(ax, rect(-3.4, -6.0, 6.8, 7.2), "#c9cdd2", "#80868c", 0.8, zorder + 0.02)
-    _poly(ax, rect(-3.05, -5.65, 6.1, 6.5), "#d8dbdf", zorder=zorder + 0.03)
-    rot = F.angle
-    _text(ax, P(0, -1.2), "ESP-WROOM-32", 0.55, "#555b62", weight="bold",
-          rotation=rot, zorder=zorder + 0.05)
-    _text(ax, P(0, -2.4), "ESP32", 0.9, "#555b62", weight="bold", rotation=rot,
-          zorder=zorder + 0.05)
-    # chips: regulator and USB serial bridge
-    _poly(ax, rect(-1.5, -10.2, 3.0, 3.0), "#15181c", "#000000", 0.6, zorder + 0.02)
-    _poly(ax, rect(-1.0, -13.0, 2.0, 1.3), "#15181c", "#000000", 0.6, zorder + 0.02)
-    _circle(ax, P(1.9, -11.4), 0.28, "#ff5252", zorder=zorder + 0.03)
-    _circle(ax, P(-1.9, -11.4), 0.28, "#4fc3f7", zorder=zorder + 0.03)
-    # buttons EN (left) and BOOT (right) beside the USB socket
-    for bx, name in ((-2.75, "EN"), (2.75, "BOOT")):
-        _poly(ax, rect(bx - 0.75, -15.25, 1.5, 1.5), "#c9cdd2", "#80868c", 0.6, zorder + 0.03)
-        _circle(ax, P(bx, -14.5), 0.45, "#1b1b1b", zorder=zorder + 0.04)
-        _text(ax, P(bx, -15.62), name, 0.42, "white", weight="bold", rotation=rot,
-              zorder=zorder + 0.05)
-    # USB socket
-    _poly(ax, rect(-1.5, -16.6, 3.0, 2.2), "#c9cdd2", "#80868c", 0.8, zorder + 0.03)
-    _poly(ax, rect(-1.0, -16.6, 2.0, 0.6), "#5b6066", zorder=zorder + 0.04)
-    # pins
+    mm = lambda xm, ym: F((xm - 14.0)/2.54, -(ym - 6.0)/2.54)    # board mm, y down
+
+    def box(x0, y0, x1, y1, fc, ec="none", lw=0.6, z=0.02, r=0.0):
+        if r:
+            pts = _round_rect_pts(x0, y0, x1 - x0, y1 - y0, r)
+            _poly(ax, [mm(x, y) for x, y in pts], fc, ec, lw, zorder + z)
+        else:
+            _poly(ax, [mm(x0, y0), mm(x1, y0), mm(x1, y1), mm(x0, y1)], fc, ec, lw,
+                  zorder + z)
+
+    def text(xm, ym, s, size, color, rot=0.0, weight="bold"):
+        _text(ax, mm(xm, ym), s, size, color, weight=weight, rotation=F.angle + rot,
+              zorder=zorder + 0.06)
+
+    u = 1/2.54                                      # one mm in units, for sizes
+    SILVER, BLACK, CHIP = "#cdd0d4", "#17181a", "#8c8f94"
+    # PCB and mounting holes
+    box(0, 0, 28, 51.5, "#1b1e22", "#33373d", 1.0, 0.0, r=1.2)
+    for x, y in ((2.2, 2.2), (25.8, 2.2), (2.2, 49.3), (25.8, 49.3)):
+        _circle(ax, mm(x, y), 1.5*u, "#0b0c0e", "#6d7178", 0.7, zorder + 0.01)
+    # module: dark carrier, antenna meander, metal can, edge pads
+    box(5, 0.8, 23, 26.3, "#121417", "#2c2f33", 0.6)
+    pts, x = [(6.6, 5.6)], 6.6
+    for i in range(10):
+        pts.append((x, 5.6 if i % 2 else 1.8))
+        x += 1.5
+        pts.append((x, 5.6 if i % 2 else 1.8))
+    _line(ax, [mm(*q) for q in pts], 0.45*u, "#b08d3c", zorder + 0.03, cap="butt",
+          join="miter")
+    box(5.6, 6.8, 22.4, 25.8, "#dcdfe2", "#9da1a6", 0.6, 0.04, r=0.4)
+    text(14, 12.6, "ESP32-WROOM-32", 0.52, "#50545a")
+    text(14, 15.0, "Wi-Fi · Bluetooth", 0.42, "#6a6e74", weight="normal")
+    text(14, 22.5, "4 MB flash", 0.4, "#7a7e84", weight="normal")
+    for y in np.arange(8, 25.5, 1.27):
+        box(5.0, y - 0.35, 5.5, y + 0.35, "#c9a54a", z=0.03)
+        box(22.5, y - 0.35, 23.0, y + 0.35, "#c9a54a", z=0.03)
+    # LEDs with their resistors: PWR (red, lit) and D2 (blue, off)
+    for cx, col in ((12.0, "#ff4d4d"), (17.6, "#5d6f86")):
+        box(cx - 0.8, 29.5, cx + 0.8, 30.3, "#d9dcdf", z=0.03)
+        box(cx - 0.45, 29.58, cx + 0.45, 30.22, col, z=0.04)
+    _circle(ax, mm(12.0, 29.9), 1.1*u, "#ff4d4d", zorder=zorder + 0.035, alpha=0.35)
+    for cx in (10.0, 20.0):
+        box(cx - 0.8, 29.5, cx + 0.8, 30.3, SILVER, z=0.03)
+        box(cx - 0.5, 29.5, cx + 0.5, 30.3, "#111111", z=0.04)
+    text(12.0, 31.3, "PWR", 0.34, "#f0f0f0")
+    text(17.6, 31.3, "D2", 0.34, "#f0f0f0")
+    # AMS1117 regulator: tab, body, three legs
+    box(5.4, 31.6, 9.8, 33.0, SILVER, z=0.03)
+    for x in (5.8, 7.6, 9.4):
+        box(x - 0.35, 36.6, x + 0.35, 38.2, SILVER, z=0.03)
+    box(5.0, 33.0, 10.2, 36.6, BLACK, "#34363a", 0.5, 0.04)
+    text(7.6, 34.2, "1117", 0.36, CHIP)
+    text(7.6, 35.5, "3.3V", 0.36, CHIP)
+    # tantalum capacitors and the USB diode
+    box(5.9, 41.05, 8.5, 42.45, "#202225", "#3a3c40", 0.5, 0.03)
+    box(5.9, 41.05, 6.35, 42.45, "#7d8187", z=0.04)
+    box(5.25, 28.7, 6.75, 31.3, "#202225", "#3a3c40", 0.5, 0.03)
+    box(5.25, 28.7, 6.75, 29.15, "#7d8187", z=0.04)
+    box(6.1, 42.95, 9.9, 44.05, SILVER, z=0.03)
+    box(6.3, 42.7, 9.7, 44.3, "#141414", "#34363a", 0.5, 0.04)
+    box(6.35, 42.75, 6.95, 44.25, "#9a9ea4", z=0.05)
+    # CH340C: 2 x 8 legs and the body
+    for n in range(8):
+        y = 32.15 + n*1.27
+        box(12.0, y - 0.22, 12.6, y + 0.22, SILVER, z=0.03)
+        box(17.4, y - 0.22, 18.0, y + 0.22, SILVER, z=0.03)
+    box(12.6, 31.6, 17.4, 41.6, BLACK, "#34363a", 0.5, 0.04)
+    _circle(ax, mm(13.2, 32.3), 0.3*u, "#2c2e32", zorder=zorder + 0.05)
+    text(15.0, 36.6, "CH340C", 0.4, CHIP, rot=-90)
+    # the two auto-reset transistors (SOT-23)
+    for cy in (34.0, 37.6):
+        box(19.15, cy - 0.2, 19.55, cy + 0.2, SILVER, z=0.03)
+        for dy in (-0.95, 0.95):
+            box(20.85, cy + dy - 0.2, 21.25, cy + dy + 0.2, SILVER, z=0.03)
+        box(19.55, cy - 1.45, 20.85, cy + 1.45, "#151515", "#34363a", 0.5, 0.04)
+    # EN and BOOT buttons
+    for cx, name, tx in ((5.6, "EN", 8.2), (22.4, "BOOT", 19.8)):
+        for dx in (-1.9, 1.9):
+            for dy in (-1.4, 1.4):
+                box(cx + dx - 0.35, 47.6 + dy - 0.35, cx + dx + 0.35, 47.6 + dy + 0.35,
+                    SILVER, z=0.03)
+        box(cx - 1.6, 45.6, cx + 1.6, 49.6, "#e2e4e7", "#a3a7ac", 0.5, 0.04, r=0.25)
+        _circle(ax, mm(cx, 47.6), 0.9*u, "#1c1c1e", zorder=zorder + 0.05)
+        text(tx, 47.6, name, 0.34, "#f0f0f0", rot=-90)
+    # USB-C socket seen from above: the metal shell over the board edge, its two
+    # soldered side tabs, the seam of the shell and the rolled lip at the mouth
+    for y in (46.0, 49.6):
+        box(9.3, y - 0.6, 10.0, y + 0.6, SILVER, "#8f9398", 0.4, 0.03)
+        box(18.0, y - 0.6, 18.7, y + 0.6, SILVER, "#8f9398", 0.4, 0.03)
+    box(9.9, 44.6, 18.1, 52.2, "#c9ccd0", "#8f9398", 0.7, 0.05, r=0.9)
+    box(10.4, 45.1, 17.6, 51.0, "#d9dbde", z=0.06, r=0.6)
+    _line(ax, [mm(14.0, 45.3), mm(14.0, 50.8)], 0.12*u, "#a9adb2", zorder + 0.07,
+          cap="butt")
+    box(9.9, 51.3, 18.1, 52.2, "#b3b7bc", "#8f9398", 0.5, 0.07, r=0.4)
+    # header pins and their names, printed inward of the pins
     out = {}
-    for xs, names, ha in ((-5, ESP32_LEFT, "left"), (5, ESP32_RIGHT, "right")):
+    for xm, names, side in ((2.57, ESP32_LEFT, -1), (25.43, ESP32_RIGHT, 1)):
         for k, name in enumerate(names):
-            c = P(xs, -k)
+            ym = 6 + 2.54*k
+            c = mm(xm, ym)
             _circle(ax, c, 0.4, "#d4af37", "#8a6d1e", 0.5, zorder + 0.03)
             _circle(ax, c, 0.18, "#3a3a3a", zorder=zorder + 0.04)
-            key = name if not (name == "GND" and xs < 0) else "GND2"
+            key = name if not (name == "GND" and side < 0) else "GND2"
             out[key] = c
             if labels:
-                lx = xs + (0.55 if xs < 0 else -0.55)
-                _text(ax, P(lx, -k), name, label_size, "white", ha=ha, rotation=rot,
-                      zorder=zorder + 0.05)
-    out["antenna"] = P(0, 2.7)
-    out["usb"] = P(0, -16.0)
-    out["EN_button"] = P(-2.75, -14.5)
-    out["BOOT_button"] = P(2.75, -14.5)
+                text(xm - side*1.45, ym, name, label_size, "white", rot=-90 * side)
+    out["antenna"] = mm(14.0, 3.7)
+    out["usb"] = mm(14.0, 52.2)
+    out["EN_button"] = mm(5.6, 47.6)
+    out["BOOT_button"] = mm(22.4, 47.6)
     return out
+
+
+def esp32_on_two_boards(ax, col, size="full", origin=(0, 0), labels=True, split_rails=True,
+                        bridge=True):
+    """An ESP32 DevKit across two breadboards, the way the 0.9 inch DevKit is used: no
+    single board leaves a free hole beside both of its pin rows.
+
+    The upper board keeps its top rails and the lower one its bottom rails; the rails
+    between them are left out, so the boards lie close and row j of the upper board is
+    0.9 inch from row a of the lower one. The ESP32 lies with the antenna to the left,
+    pins from column ``col`` to ``col + 14``: the right column (D23 ... GND, 3V3) in row j
+    of the upper board and the left column (EN, VP, VN, D34, D35 ... GND, VIN) in row a
+    of the lower board. The 28 mm board reaches one hole beyond each pin row, over row i
+    of the upper board and row b of the lower one, so wires go into rows f to h above the
+    upper pins and c to e below the lower ones. Returns ``upper, lower, pins``, where ``pins`` maps a pin name to
+    ``(board, hole)``, e.g. ``pins['D35'] == (lower, 'a34')``; the second ground is
+    ``'GND2'``.
+
+    Long boards have their rails cut in the middle (``split_rails``); ``bridge`` draws the
+    jumpers that join the halves, as every circuit on these boards needs.
+    """
+    o = _xy(origin)
+    split = split_rails and size == "full"
+    upper = Breadboard(ax, size, origin=o, rails="top", labels=labels, split_rails=split)
+    dy = ROWS["j"] - ROWS["a"] - ESP32_ROW_SPACING            # lower origin below upper
+    lower = Breadboard(ax, size, origin=o + (0, dy), rails="bottom", labels=labels,
+                       split_rails=split)
+    if bridge:
+        upper.bridge_rails()
+        lower.bridge_rails()
+    esp32_devkit(ax, o + (col, ROWS["j"] - ESP32_ROW_SPACING/2), angle=90)
+    pins = {}
+    for k, n in enumerate(ESP32_RIGHT):
+        pins.setdefault(n, (upper, f"j{col + k}"))
+    for k, n in enumerate(ESP32_LEFT):
+        pins.setdefault(n if n != "GND" else "GND2", (lower, f"a{col + k}"))
+    return upper, lower, pins
 
 
 def _round_rect_pts(x0, y0, w, h, r, n=8):
@@ -1030,7 +1332,7 @@ _FUNCTION = {
     "D13": "ADC2, touch", "GND": "ground", "VIN": "5 V in (USB 5 V)",
     "D23": "SPI MOSI", "D22": "I2C SCL", "TX0": "USB serial TX", "RX0": "USB serial RX",
     "D21": "I2C SDA", "D19": "SPI MISO", "D18": "SPI SCK", "D5": "boot: SPI SS",
-    "TX2": "UART2 TX", "RX2": "UART2 RX", "D4": "ADC2, touch", "D2": "on-board LED, boot",
+    "D17": "UART2 TX", "D16": "UART2 RX", "D4": "ADC2, touch", "D2": "on-board LED, boot",
     "D15": "boot: log output", "3V3": "3.3 V out",
 }
 
@@ -1040,7 +1342,7 @@ def esp32_pinout(unit_pt=17.0, fontsize=9.5):
     colour-coded by class (``ESP32_CLASSES``) with a legend. Returns ``fig, ax``."""
     fig, ax = canvas((-24.5, 24.5), (-25.2, 6.6), unit_pt)
     pins = esp32_devkit(ax, (0, 0), 0, labels=True)
-    for xs, names in ((-5, ESP32_LEFT), (5, ESP32_RIGHT)):
+    for xs, names in ((-4.5, ESP32_LEFT), (4.5, ESP32_RIGHT)):
         sgn = -1 if xs < 0 else 1
         for k, name in enumerate(names):
             key = name if not (name == "GND" and xs < 0) else "GND2"

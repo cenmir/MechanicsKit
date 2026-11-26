@@ -35,6 +35,55 @@ decide patch vs. minor before pushing.
 
 ## [Unreleased]
 
+### Added
+- `wiring.perfboard`, `wiring.solder_joint`, `wiring.stranded_wire`: close-ups of solder
+  joints seen from above: a patch of perfboard with tinned rings, a through-hole solder
+  cone around a square pin, and a stripped silicone wire, tinned or as bare twisted strands
+  with optional loose strands and `bends=[(s, angle)]` for a wire bent over to its
+  neighbour (Mechatronics: Soldering, good vs bad joint).
+- `sketch_extra.logic_trace`: a digital signal as a square wave, for timing diagrams
+  (Mechatronics: ESP32 boot timing, button debounce).
+- `sketch_extra.char_boxes`: a string as a row of boxed characters, for a serial
+  receive buffer.
+- `breadboard.Breadboard(split_rails=True)`: rails cut in the middle as on long 830-hole
+  boards (broken rail lines, `split_col`); `highlight_strip(rail, half='left'|'right')`
+  shades one half.
+- `Breadboard.bridge_rails()`: jumpers across the cut of every split rail.
+  `esp32_on_two_boards` now draws split rails with these jumpers by default
+  (`split_rails=True, bridge=True`), as on the lab's long boards.
+
+## [0.30.0] - 2026-11-24
+
+### Added
+- `breadboard.potentiometer(ax, pin1, wiper, pin3, pos)` and `Breadboard.pot(...)`: a 16 mm
+  rotary pot seen from the shaft, legs in three holes, the knob's pointer at `pos` (0 at
+  pin 1, 1 at pin 3, 300° of travel), with leg numbers, end-stop marks and an optional
+  clockwise or counter-clockwise arrow. The order of the holes sets which way round the
+  part stands, so the pointer turns the way the real pot would.
+- `Breadboard(..., rails='both'|'top'|'bottom'|'none')`: leave out a rail pair. Two
+  boards with the rails between them removed carry an ESP32 DevKit across both.
+- `breadboard.esp32_on_two_boards(ax, col)`: the ESP32 DevKit across two breadboards, the
+  way the lab wires it; returns both boards and a map pin -> (board, hole).
+- `mechanicskit.wiring` (import as `wr`): pictorial wiring diagrams in the breadboard
+  style. Parts seen from above, each returning its terminals: `ibt2` (BTS7960 driver,
+  terminal and 2 x 4 header as in its pinout), `buck_xl4015`, `servo` (cable ends GND,
+  V+, SIG), `dc_motor` (775), `lipo_pack`, `xt60`, `blade_fuse` (coloured by rating),
+  `rocker_switch`, `screw_terminal`; and the wires: `route` (orthogonal, rounded
+  corners, a white casing that stops short of the ends so a crossing reads as passing
+  over), `joint`, `tag`, with `POWER` and `SIGNAL` widths.
+- `breadboard.pushbutton(ax, a1, a2, b1, b2, pressed)` and `Breadboard.button(...)`: a
+  6 x 6 mm tactile push button from above, four legs in four holes, `a1`-`a2` and
+  `b1`-`b2` connected inside, the plunger drawn sunk when `pressed`.
+
+### Changed
+- `esp32_devkit` now draws the 30-pin ESP32 DevKit with USB-C of the lab kits from its
+  real geometry (28 by 51.5 mm, header rows 0.9 inch apart, so the pin columns are at
+  x = ±4.5): mounting holes, module with antenna and can, PWR and D2 LEDs, AMS1117,
+  CH340C, reset transistors, EN and BOOT, and the USB-C socket seen from above. The pins
+  formerly named TX2 and RX2 are D17 and D16, as printed on this board.
+- `Breadboard.esp32` puts the pins in rows b and i (0.9 inch); the board covers rows a and
+  j, so use `esp32_on_two_boards` to wire both pin columns.
+
 ## [0.29.0] - 2026-11-20
 
 ### Changed

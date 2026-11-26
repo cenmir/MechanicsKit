@@ -134,6 +134,8 @@ Inkscape is optional and only needed for the hand-edit round trip. Importing
 | `circle_tangents(centre, r, point)` | the two points where lines from `point` touch a circle, left and right seen from the point: the free ends of a brake band or a belt |
 | `embed_svg`, `embed_svg_at`, `data_to_svg` | paste a licensed SVG drawing into a saved figure |
 | `SVG_GRADIENTS` | `True`: real SVG gradients; set `False` for raster output (animations), which builds them from strips |
+| `logic_trace(ax, t0, t1, level0, edges, y0, h, color)` | a digital signal as a square wave that flips at each time in `edges`; several stack on one axes at different `y0`, as on a logic analyser (boot timing, debounce) |
+| `char_boxes(ax, chars, x0, y, w, h, facecolor, color)` | a string as a row of boxed characters, one per byte of a buffer; colours per box; returns the box centres |
 
 `python -m mechanicskit.svg_roundtrip fig.svg` reports hand edits (see
 [The hand-edit round trip](#the-hand-edit-round-trip)).
@@ -498,11 +500,13 @@ save_svg(fig, 'BB_led_resistor_supply.svg')
 | Call | Draws |
 |---|---|
 | `bb.canvas(xlim, ylim, unit_pt=7.2)` | a figure in which one unit is `unit_pt` points; limits fixed, because wire widths and the printing on parts are sized in units |
-| `Breadboard(ax, size)`, `.hole('a12')`, `.rail('T+', 12)`, `.xy(spec)`, `.strip(name)`, `.highlight_strip(name)` | the board; hole names as printed, rails `T+`, `T-` (top: − outer, + inner), `B-`, `B+` (bottom: − inner, + outer); `'T+12'` in any hole argument; rail holes in groups of five (`.rail_cols`) |
+| `Breadboard(ax, size, rails=)`, `.hole('a12')`, `.rail('T+', 12)`, `.xy(spec)`, `.strip(name)`, `.highlight_strip(name)` | the board; hole names as printed, rails `T+`, `T-` (top: − outer, + inner), `B-`, `B+` (bottom: − inner, + outer); `'T+12'` in any hole argument; rail holes in groups of five (`.rail_cols`); `rails='top'` / `'bottom'` drops a pair, for two boards side by side under one ESP32 |
 | `.led(anode, cathode, color, lit, body_dir)` / `bb.led(ax, ...)` | a 5 mm LED from the side: flat rim on the cathode side, kinked anode leg, glow for `lit` (0 to 1) |
 | `.resistor(h1, h2, ohms, tol)` / `bb.resistor_bands(ohms, tol)` | a resistor with its four colour bands, read from `h1` |
+| `.pot(pin1, wiper, pin3, pos)` / `bb.potentiometer(ax, ...)` | a 16 mm rotary pot from the shaft end: can, knob with pointer at `pos` (0 at pin 1, 1 at pin 3), legs numbered 1 2 3, `turn='cw'` arrow; put the body over the centre gap (`body_dir=(0, -1)` from row e) so the strips above the legs stay free for wires |
+| `.button(a1, a2, b1, b2, pressed)` / `bb.pushbutton(ax, ...)` | a 6 mm tactile push button from above; `a1`-`a2` and `b1`-`b2` are connected inside and pressing joins the pairs; across the gap use `e20, f20, e22, f22`, which joins columns 20 and 22 |
 | `.wire(h1, h2, color, route)` | a jumper: `'straight'`, `'hv'`, `'vh'`, `'arc'` (`height` to the left of travel, negative to the right), `via=` corners |
-| `.esp32(col)` / `bb.esp32_devkit(ax, origin, angle)` | the 30-pin DOIT ESP32 DevKit V1; on a full board its pins sit in rows b and j from column `col`, antenna left, USB right, so the right column (D23 ... GND, 3V3) has one free hole in row a |
+| `bb.esp32_on_two_boards(ax, col)`, `.esp32(col)`, `bb.esp32_devkit(ax, origin, angle)` | the lab's 30-pin ESP32 DevKit with USB-C (rows 0.9 inch apart, USB-C seen from above); on one board it covers the holes beside its pins, so circuits use `esp32_on_two_boards`: right column (D23 ... GND, 3V3) in row j of the upper board, wires in f to h; left column (EN ... VIN) in row a of the lower board, wires in c to e |
 | `bb.lead(ax, start, hole, color, d0, d1)`, `bb.cable(...)` | an off-board test lead ending in a pin housing in the hole |
 | `bb.lab_supply(ax, xy, volts, amps, mode)` | the lab's bench supply (BASETech BT-305 style): red A and green V displays, C.C. and C.V. lamps, OUTPUT, CURRENT, VOLTAGE FINE and COARSE, terminals −, earth, + |
 | `bb.battery_9v(ax, xy, angle)`, `bb.usb_breakout(ax, xy)` | a 9 V battery with snap clip, a USB-C breakout with VBUS and GND |
@@ -512,6 +516,8 @@ save_svg(fig, 'BB_led_resistor_supply.svg')
 
 Rules that the first set of figures taught:
 
+- **+ at the top, − at the bottom.** Every circuit takes + from the top + rail and returns
+  to the bottom − rail, so the current runs down the picture.
 - **Electrically honest.** Each strip of five holes is one node. The red probe goes on the
   higher potential, the black on the lower; an ammeter's probes go into the two holes a
   removed part left.
@@ -523,6 +529,29 @@ Rules that the first set of figures taught:
   so name the pins a circuit uses with callouts.
 - **Displays show what the instrument would show.** The supply has three digits per
   display, so 14 mA reads `0.01`.
+
+
+### Wiring diagrams
+
+`mechanicskit.wiring` (import as `wr`) draws a finished build: modules seen from above and
+the wires between their terminals, in the colours of `breadboard` and on its `canvas`. Each
+part returns a dict terminal -> page point; `wr.route(ax, [p0, corner, ..., p1], color,
+width)` runs an orthogonal wire through the corners, and `bb.esp32_devkit(..., labels=False)`
+supplies the controller. `tools/car_wiring_figures.py` in the book is the worked example.
+
+- Plan the corners before drawing: two wires that leave a row of pins and turn down onto
+  another row cross unless the one that turns higher also lands further out. Where a crossing
+  cannot be avoided, draw the wire that should read as on top last; its casing shows it
+  passing over.
+- Printing on a part is true size and unreadable at book scale; name each wire with `wr.tag`
+  (about 1.5 units high) on a straight run, and leave the module's own pin table out
+  (`ibt2(header_labels=False)`) where wires cover it.
+- Power runs `wr.POWER`, logic `wr.SIGNAL`; junctions get `wr.joint`.
+- Close-ups of a solder joint (true proportions, one unit = 2.54 mm): `wr.perfboard` for
+  the rings, `wr.stranded_wire(tip, angle, bare, tinned=..., loose=[bezier points],
+  bends=[(s, angle)])` for the wire (a loose strand starts tangent to the wire and then
+  diverges: second Bezier point along the wire), then `wr.solder_joint` on each pin so the solder covers the wire's end.
+  `tools/solder_figures.py` in the book is the example (good vs bad joint).
 
 ### Drawings by others
 

@@ -17,6 +17,9 @@
     matrix_table, plane_axes, grid, region, rot3
                   the figures of linear algebra: a matrix in brackets, plane axes with
                   ticks, a background grid, a region and its image under a map
+    logic_trace, char_boxes
+                  the figures of electronics: a digital signal as a square wave, and a
+                  string as a row of boxed characters (a receive buffer)
 
 The gradients are stacks of clipped strips, so the output stays pure vector
 and renders the same in every viewer.
@@ -1929,4 +1932,42 @@ def svg_style(path, prefix, style):
         if g.get('id', '').startswith(prefix):
             g.set('style', style)
     tree.write(path, xml_declaration=True, encoding='utf-8')
+
+
+def logic_trace(ax, t0, t1, level0, edges=(), y0=0.0, h=1.0, color=sk.BLUE, lw=2.0,
+                zorder=3, **kwargs):
+    """A digital signal as a square wave from ``t0`` to ``t1``: ``level0`` (0 or 1) at
+    ``t0``, and the level flips at every time in ``edges``. Low is drawn at ``y0`` and
+    high at ``y0 + h``, so several traces stack on one axes as on a logic analyser.
+    Returns the (t, y) points of the trace."""
+    t, level = [t0], level0
+    y = [y0 + h * level]
+    for e in sorted(edges):
+        if t0 < e < t1:
+            t += [e, e]
+            y += [y0 + h * level, y0 + h * (1 - level)]
+            level = 1 - level
+    t.append(t1)
+    y.append(y0 + h * level)
+    ax.plot(t, y, color=color, lw=lw, zorder=zorder, solid_joinstyle='miter', **kwargs)
+    return np.array(t), np.array(y)
+
+
+def char_boxes(ax, chars, x0, y, w=1.0, h=1.0, fontsize=13, facecolor='white',
+               edgecolor='0.35', color='black', lw=1.0, zorder=3, family='monospace'):
+    """A row of boxed characters, one box per character, left edge at ``x0`` and
+    centred on ``y``: a string as the bytes of a buffer. ``facecolor`` and ``color`` can
+    be lists with one entry per character. Returns the x centres of the boxes."""
+    n = len(chars)
+    fc = facecolor if isinstance(facecolor, (list, tuple)) else [facecolor] * n
+    tc = color if isinstance(color, (list, tuple)) else [color] * n
+    xs = []
+    for i, c in enumerate(chars):
+        x = x0 + i * w
+        ax.add_patch(Rectangle((x, y - h / 2), w, h, facecolor=fc[i], edgecolor=edgecolor,
+                               lw=lw, zorder=zorder))
+        ax.text(x + w / 2, y, c, ha='center', va='center', fontsize=fontsize, color=tc[i],
+                family=family, zorder=zorder + 0.1)
+        xs.append(x + w / 2)
+    return np.array(xs)
 
