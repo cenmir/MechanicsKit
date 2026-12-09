@@ -37,7 +37,7 @@ from matplotlib.path import Path as MPath
 __all__ = [
     "WIDE", "NARROW", "H", "LINES", "SIZES", "DECIMAL",
     "canvas", "sheet", "frame", "title_block", "revision_table", "save",
-    "View", "line", "circle", "arc", "text", "fmt",
+    "View", "line", "circle", "on_circle", "arc", "text", "fmt",
     "centre_line", "centre_mark", "hatch", "break_line",
     "dim", "dim_chain", "dim_baseline", "dim_diameter", "dim_radius", "dim_angle", "leader",
     "cutting_plane", "view_label", "detail_circle",
@@ -60,6 +60,8 @@ ARROW_ANGLE = 15.0    # degrees, included angle of the arrowhead (ISO 129-1)
 EXT_OVER = 2.0        # mm, extension line beyond the dimension line (ISO 129-1: about 8 d)
 EXT_GAP = 0.0         # mm, gap between the feature and its extension line (ISO allows ~8 d)
 TEXT_GAP = 0.8        # mm, between the dimension line and its value
+TED_PAD = 0.6         # mm, between a theoretically exact value and its frame
+TED_GAP = 0.4         # mm, extra space between that frame and the dimension line
 DIM_FIRST = 12.0      # mm, outline to the first dimension line (Lundkvist 21.2, h = 3.5)
 DIM_STEP = 10.0       # mm, between parallel dimension lines (same source)
 TERMINATOR = "filled" # one kind per drawing: filled, closed, open, oblique, dot (ISO 129-1)
@@ -151,8 +153,30 @@ def save(fig, path, tight=False, pad=2.0):
         for a in ax.get_children():
             if a.get_clip_path() is None:
                 a.set_clip_on(False)
-    kw = dict(bbox_inches="tight", pad_inches=pad/25.4) if tight else {}
+    kw = dict(bbox_inches=_content_bbox(fig, pad), pad_inches=0) if tight else {}
     fig.savefig(path, facecolor="white", **kw)
+
+
+def _content_bbox(fig, pad):
+    """The drawn content in inches: lines, patches, texts and hatching (by its clip
+    patch), without the empty axes, so a generous canvas crops to the drawing."""
+    from matplotlib.text import Text
+    from matplotlib.transforms import Bbox
+    r = fig.canvas.get_renderer()
+    boxes = []
+    for ax in fig.axes:
+        for a in ax.get_children():
+            if not a.get_visible() or a is ax.patch or a in ax.spines.values():
+                continue
+            if a in (ax.xaxis, ax.yaxis) or (isinstance(a, Text) and not a.get_text()):
+                continue
+            cp = a.get_clip_path()
+            bb = (cp.get_fully_transformed_path().get_extents() if cp is not None
+                  else a.get_window_extent(r))
+            if bb.width > 0 or bb.height > 0:
+                boxes.append(bb)
+    bb = Bbox.union(boxes).transformed(fig.dpi_scale_trans.inverted())
+    return bb.expanded(1, 1).padded(pad/25.4)
 
 
 # ---------------------------------------------------------------------- lines
@@ -181,6 +205,11 @@ def circle(ax, centre, r, kind="visible", **kw):
     return arc(ax, centre, r, 0, 360, kind, n=120, **kw)
 
 
+def on_circle(centre, r, deg):
+    """The point at ``deg`` degrees on a circle: where a leader or a datum meets a hole."""
+    return _xy(centre) + r*np.array([np.cos(np.radians(deg)), np.sin(np.radians(deg))])
+
+
 def fmt(value, decimals=None):
     """A dimension value: no trailing zeros, the house decimal sign, a true minus sign."""
     if isinstance(value, str):
@@ -199,13 +228,16 @@ def text(ax, xy, s, h=H, angle=0.0, ha="center", va="baseline", zorder=6, **kw):
 
 
 # ---------------------------------------------------------------- the sheet
-def frame(ax, size="A3", portrait=False):
+def frame(ax, size="A3", portrait=False, title_width=0.0):
     """The ISO 5457 sheet: trimmed edge, drawing frame, grid reference and centring marks.
 
     The frame sits 20 mm from the left edge (the filing margin) and 10 mm from the
     others. The grid-reference fields run between the frame and a narrow line 5 mm
     outside it, numbered from the left and lettered from the top, counted from the
     centring marks so that the marks fall on field boundaries.
+    ``title_width`` is the width of the title block in the lower right corner; where it
+    covers the bottom centring mark (A4 portrait), the mark stops at the frame line so it
+    does not run through the block.
     Returns the frame as (x0, y0, x1, y1).
     """
     W, Hh, nl, ns = SIZES[size]
@@ -234,7 +266,8 @@ def frame(ax, size="A3", portrait=False):
         for xc in ((x0 + gx0)/2, (x1 + gx1)/2):
             text(ax, (xc, yc), letters[j], h=2.5, va="center")
     # centring marks: from the trimmed edge 5 mm into the frame
-    for p, q in (((xm, 0), (xm, y0 + 5)), ((xm, Hh), (xm, y1 - 5)),
+    bottom = y0 if x1 - title_width < xm else y0 + 5
+    for p, q in (((xm, 0), (xm, bottom)), ((xm, Hh), (xm, y1 - 5)),
                  ((0, ym), (x0 + 5, ym)), ((W, ym), (x1 - 5, ym))):
         line(ax, [p, q], "frame")
     return x0, y0, x1, y1
@@ -317,7 +350,7 @@ def sheet(size="A3", portrait=False, title=None, scale="1:1", projection="first"
     if portrait:
         W, Hh = Hh, W
     fig, ax = canvas(W, Hh)
-    ax.frame_mm = frame(ax, size, portrait)
+    ax.frame_mm = frame(ax, size, portrait, title_width=180.0)
     f = {"Scale": scale, "Projection": projection, "Sheet": "1/1"}
     f.update(title or {})
     title_block(ax, (ax.frame_mm[2], ax.frame_mm[1]), f)
@@ -487,19 +520,25 @@ def _place_value(ax, at, angle, s, tol, h=H, style=None):
     if style == "aux":                              # auxiliary dimension, for information
         s = f"({s})"
     t = text(ax, at, s, h=h, angle=angle, ha="center", va="bottom")
-    if style in ("ted", "nts"):
+    if style == "ted":
+        # theoretically exact: a frame around the value, clear of the dimension line.
+        # The value moves out by the frame's padding, and the frame is drawn round the
+        # measured lettering, so it fits any angle and any length of value.
+        u = _rot(np.array([1.0, 0.0]), angle)
+        t.set_position(tuple(_xy(at) + (TED_PAD + TED_GAP)*_perp(u)))
+        bb = t.get_window_extent(ax.figure.canvas.get_renderer()).transformed(
+            ax.transData.inverted())
+        x0, y0, x1, y1 = bb.x0 - TED_PAD, bb.y0 - TED_PAD, bb.x1 + TED_PAD, bb.y1 + TED_PAD
+        line(ax, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], "thin", closed=True)
+        return t
+    if style == "nts":                              # not to scale: underlined
         fig = ax.figure
         bb = t.get_window_extent(fig.canvas.get_renderer())
         wmm = (bb.width if abs(angle) < 45 else bb.height)/fig.dpi*25.4
         u = _rot(np.array([1.0, 0.0]), angle)
         n = _perp(u)
         c = _xy(at)
-        if style == "ted":                          # theoretically exact: framed
-            P = [c - (wmm/2 + 0.8)*u - 0.6*n, c + (wmm/2 + 0.8)*u - 0.6*n,
-                 c + (wmm/2 + 0.8)*u + (h + 0.8)*n, c - (wmm/2 + 0.8)*u + (h + 0.8)*n]
-            line(ax, P, "thin", closed=True)
-        else:                                       # not to scale: underlined
-            line(ax, [c - wmm/2*u - 0.5*n, c + wmm/2*u - 0.5*n], "thin")
+        line(ax, [c - wmm/2*u - 0.5*n, c + wmm/2*u - 0.5*n], "thin")
     if tol:
         # deviations stacked after the value, in smaller lettering (ISO 14405-1 / 129-1)
         fig = ax.figure
@@ -525,7 +564,8 @@ def dim(ax, p0, p1, offset, value=None, direction=None, tol=None, prefix="", sca
     view at 1:2 still reads model millimetres. ``tol`` is a fit ('H7'), a symmetric
     deviation (0.1) or a pair (upper, lower). ``arrows='outside'`` puts the arrows
     outside the extension lines for a short span; by default they go outside when the
-    span is shorter than two arrowheads plus the value. ``at`` places the dimension
+    span is shorter than two arrowheads plus the value, and a value wider than the span
+    moves out beyond the arrow at p1 (``text_pos`` >= 0.5) or at p0. ``at`` places the dimension
     line at that distance along the normal instead (used by chain dimensions).
 
     ``style`` marks the value: 'ted' (theoretically exact, framed), 'aux' (auxiliary,
@@ -575,8 +615,9 @@ def dim(ax, p0, p1, offset, value=None, direction=None, tol=None, prefix="", sca
     ang = _readable(u)
     tn = _perp(_rot(np.array([1.0, 0.0]), ang))      # "up" for the text
     at = q0 + text_pos*(q1 - q0)
-    if L < 0.6*h*len(s) + 1:
-        at = q1 + (2*ARROW_LEN + 0.35*h*len(s))*u
+    if L < 0.6*h*len(s) + 1:                       # beyond the arrow at p1, or at p0
+        shift = (2*ARROW_LEN + 0.35*h*len(s))*u     # when text_pos < 0.5
+        at = q1 + shift if text_pos >= 0.5 else q0 - shift
     return _place_value(ax, at + TEXT_GAP*tn, ang, s, tl, h, style)
 
 
@@ -896,18 +937,23 @@ def _arrowhead_small(ax, tip, d, L):
                          zorder=5))
 
 
-def feature_frame(ax, xy, characteristic, tolerance, datums=(), h=H, to=None, diameter=False):
+def feature_frame(ax, xy, characteristic, tolerance, datums=(), h=H, to=None, diameter=False,
+                  modifier=None):
     """A geometrical tolerance frame (ISO 1101): symbol | tolerance | datums.
 
     The frame's lower left corner is at ``xy``; cells are 2h high. ``characteristic``
     names the symbol ('flatness', 'perpendicularity', 'position', ...). ``to`` is a
     point on the toleranced feature; a leader with an arrow runs to it from the
-    frame's nearer short side.
+    frame's nearer short side. ``modifier`` is a letter drawn in a circle after the
+    tolerance: 'M' for the maximum material requirement, 'L' for the least material
+    requirement (ISO 2692). It is drawn, since few fonts carry the circled letters.
     """
     x, y = _xy(xy)
     hh = 2*h
     tol = ("⌀" if diameter else "") + fmt(tolerance)
-    widths = [hh, max(hh, 0.62*h*len(tol) + 2.5)] + [hh for _ in datums]
+    mod_w = 1.3*h if modifier else 0.0
+    widths = ([hh, max(hh, 0.62*h*len(tol) + 2.5 + mod_w)]
+              + [max(hh, 0.62*h*len(d) + 2.5) for d in datums])   # common datum A-B
     X = x
     for i, w in enumerate(widths):
         ax.add_patch(Rectangle((X, y), w, hh, fill=False, lw=NARROW*PT, ec="black", zorder=4))
@@ -915,7 +961,12 @@ def feature_frame(ax, xy, characteristic, tolerance, datums=(), h=H, to=None, di
         if i == 0:
             _gdt_glyph(ax, (cx, y + hh/2), characteristic, hh)
         elif i == 1:
-            text(ax, (cx, y + hh/2 - 0.5*h), tol, h=h)
+            text(ax, (cx - mod_w/2, y + hh/2 - 0.5*h), tol, h=h)
+            if modifier:
+                mc = np.array([X + w - 1.0 - 0.55*h, y + hh/2])
+                ax.add_patch(Circle(mc, 0.55*h, fill=False, lw=NARROW*PT, ec="black",
+                                    zorder=4))
+                text(ax, mc - (0, 0.33*h), modifier, h=0.65*h)
         else:
             text(ax, (cx, y + hh/2 - 0.5*h), datums[i - 2], h=h)
         X += w
@@ -1147,6 +1198,8 @@ def _axes_of_holes(solid, e, X, tol=1e-6):
         o = _v(ax3.position)
         d = _v(ax3.direction)
         r = f.radius
+        if r is None:                            # a cylinder OCC cannot give a radius for
+            continue
         if abs(abs(d @ e) - 1) < 1e-6:
             c = _project(o, e, X)
             key = tuple(np.round(c, 4))
@@ -1194,9 +1247,15 @@ def ortho_views(solid, names=("front", "top", "left"), centre_lines=True):
     return out
 
 
-def draw_view(ax, view, origin, scale=1.0, hidden=True, centre_lines=True):
-    """Draw one view of ``ortho_views`` with its model origin at paper ``origin``."""
+def draw_view(ax, view, origin, scale=1.0, hidden=True, centre_lines=True, cut=False):
+    """Draw one view of ``ortho_views`` with its model origin at paper ``origin``.
+
+    ``cut=True`` also hatches the cut faces of a ``section_view`` or ``half_section_view``.
+    """
     V = View(ax, origin, scale)
+    if cut:
+        for polys in view.get("cut", []):
+            hatch(ax, [V(P) for P in polys])
     for P in view["visible"]:
         line(ax, V(P), "visible")
     if hidden:

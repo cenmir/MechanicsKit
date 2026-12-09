@@ -35,6 +35,49 @@ decide patch vs. minor before pushing.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-09
+
+### Added
+- `drawing.feature_frame(modifier='M')`: the maximum (or least) material modifier, a
+  letter in a drawn circle after the tolerance (ISO 2692).
+- `drawing.dim(text_pos < 0.5)`: a value too long for its span goes beyond the arrow at
+  p0 instead of p1, so it can be kept clear of a neighbouring dimension.
+- `drawing.on_circle(centre, r, deg)`: the point on a circle where a leader or a datum
+  indicator meets a hole (Drawings/Inspection.qmd).
+- `sketch_extra.label_along`: a label parallel to a segment, offset normal to it, placed on
+  the side and at the place along it that keeps it farthest from everything already drawn
+  (lines, patches, texts). For lengths on a path of contact (Bevel gears, fig-bv-approach).
+
+- `sketch.gear_tooth`: one tooth of a `gear`, to lay over it and follow one tooth while
+  the gear turns.
+- `sketch.flank_angle`: the angle to give `gear` so that a flank passes through a point on
+  a line of action; with the contact moved along the line the gear turns by L/r_b, so an
+  animation of a meshing pair computes both angles from the contact point.
+
+### Changed
+- `drawing.save(tight=True)` crops to the drawn lines, patches, texts and hatching; before,
+  the empty axes of the canvas counted, so a generous canvas kept its margins.
+- `drawing.dim(style='ted')`: the frame is drawn round the measured lettering, padded by
+  `TED_PAD`, and the value moves out so the frame stays `TED_GAP` clear of the dimension
+  line. Before, the frame was a fixed box from the cap height: it cut the dimension line and,
+  for vertical values, the lettering.
+- `drawing.frame(title_width=)`, used by `sheet`: the bottom centring mark stops at the
+  frame line where the title block covers it (A4 portrait), instead of running through
+  the title.
+- `drawing.draw_view(cut=True)` hatches the cut faces of a `section_view` or
+  `half_section_view`.
+- `sketch.gear_outline(shift=)` and `sketch.gear(shift=, lw=)`: the profile shift x moves
+  the tip and root circles out by x*module and thickens the tooth at the pitch circle to
+  module*(pi/2 + 2x tan(phi)) (Bevel gears: approach and recess of the 9/34 hypoid pair
+  with x = +-0.45).
+
+### Fixed
+- `drawing.ortho_views(centre_lines=True)` raised a TypeError ('>' between NoneType and
+  int) on solids with a cylindrical face that OCC gives no radius for (a printed wishbone
+  with teardrop holes). `_axes_of_holes` now skips such a face instead of comparing None.
+- `drawing.feature_frame`: a datum cell widens to fit its letters, so a common datum
+  ('A-B') no longer runs over the cell lines.
+
 ## [0.31.0] - 2026-11-26
 
 ### Added

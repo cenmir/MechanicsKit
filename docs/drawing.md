@@ -17,9 +17,7 @@ org = dw.layout(views, gap=20, method="first", front_at=(60, 180))
 V = {k: dw.draw_view(ax, views[k], org[k]) for k in views}
 dw.dim(ax, V["front"]((0, 0)), V["front"]((60, 0)), offset=-10, direction="h")
 sec = dw.section_view(part, origin=(0, 20, 0), normal=(0, -1, 0), view="front")
-S = dw.draw_view(ax, sec, (250, 180))
-for face in sec["cut"]:
-    dw.hatch(ax, [S(P) for P in face])
+S = dw.draw_view(ax, sec, (250, 180), cut=True)      # cut faces hatched
 ```
 
 Hidden lines, centre marks (holes seen end on) and centre lines (holes seen from the side)

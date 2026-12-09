@@ -20,6 +20,9 @@
     logic_trace, char_boxes
                   the figures of electronics: a digital signal as a square wave, and a
                   string as a row of boxed characters (a receive buffer)
+    chunk_text    one line of text in coloured pieces, an equation written term by term
+    wrap_on_cone  a flat sector laid onto a cone, to unroll a cone step by step
+    ease          the smooth 0-to-1 progress of one stage of an animation
 
 The gradients are stacks of clipped strips, so the output stays pure vector
 and renders the same in every viewer.
@@ -45,6 +48,7 @@ from matplotlib import patheffects
 from matplotlib.colors import to_rgb
 from matplotlib.patches import Circle, FancyArrowPatch, Polygon, Rectangle
 from matplotlib.text import Text
+from matplotlib.transforms import ScaledTranslation
 from mechanicskit import sketch as sk
 
 # cylinder-like shading across a bar: dark edge, light band, dark edge
@@ -543,6 +547,11 @@ class Proj:
         up = np.cross(right, -d)
         return cls((right[0], up[0]), (right[1], up[1]), (right[2], up[2]))
 
+    def plot(self, ax, pts, **kwargs):
+        """A polyline through the 3D points ``pts`` (n, 3); ``kwargs`` go to ``ax.plot``."""
+        q = self(np.atleast_2d(np.asarray(pts, float)))
+        return ax.plot(q[:, 0], q[:, 1], **kwargs)
+
     def arc(self, ax, centre, u, v, r, a0, a1, color, arrow=True, lw=1.3, ms=10, zorder=6):
         """An arc of radius ``r`` about the 3D ``centre`` in the plane of the unit vectors
         ``u`` and ``v``, from ``a0`` to ``a1`` radians, with a head at ``a1``.
@@ -591,6 +600,104 @@ HALO = [patheffects.withStroke(linewidth=3, foreground='white')]
 
 def dot(ax, p, ms=5, zorder=6):
     ax.plot(*p, 'o', ms=ms, color='black', zorder=zorder)
+
+
+def _obstacles(ax, skip=(), step=2.0):
+    """Display coordinates of everything drawn on ``ax`` that a label should keep clear of:
+    the lines, densified to a point every ``step`` pixels, and the outlines of the texts and
+    patches. Artists in ``skip`` are left out."""
+    fig = ax.figure
+    renderer = fig.canvas.get_renderer()
+    pts = []
+
+    def dense(xy):
+        xy = xy[np.all(np.isfinite(xy), axis=1)]
+        if len(xy) == 0:
+            return
+        if len(xy) == 1:
+            pts.append(xy)
+            return
+        seg = np.diff(xy, axis=0)
+        L = np.hypot(seg[:, 0], seg[:, 1])
+        for a, d, n in zip(xy[:-1], seg, np.maximum(1, np.ceil(L/step)).astype(int)):
+            pts.append(a + np.linspace(0, 1, n, endpoint=False)[:, None]*d)
+        pts.append(xy[-1:])
+
+    for ln in ax.lines:
+        if ln in skip or not ln.get_visible():
+            continue
+        dense(ln.get_transform().transform(np.asarray(ln.get_xydata(), float)))
+    for pa in ax.patches:
+        if pa in skip or not pa.get_visible():
+            continue
+        dense(pa.get_transform().transform(pa.get_path().vertices))
+    for t in ax.texts:
+        if t in skip or not t.get_visible() or not t.get_text():
+            continue
+        bb = t.get_window_extent(renderer)
+        dense(np.array([[bb.x0, bb.y0], [bb.x1, bb.y0], [bb.x1, bb.y1], [bb.x0, bb.y1],
+                        [bb.x0, bb.y0]]))
+    return np.vstack(pts) if pts else np.zeros((0, 2))
+
+
+def label_along(ax, p0, p1, text, sides=(1, -1), along=(0.2, 0.8), gap=3.0, avoid=None,
+                fontsize=12, color='black', halo=True, zorder=7, **kwargs):
+    """A label set parallel to the segment ``p0``-``p1`` (a path of contact, a length),
+    offset normal to it by ``gap`` points, on whichever side and at whichever place along
+    it keeps the text farthest from everything already drawn on ``ax``.
+
+    ``sides`` are the normal sides to try: +1 is to the left walking from ``p0`` to ``p1``;
+    ``along`` the range of the text centre as a fraction of the segment. ``gap`` may be a
+    pair (least, most): the offset is then searched as well, each extra point of it costing
+    a third of a point of clearance, so the label stays near its segment unless a line runs
+    there. ``avoid`` adds
+    points in data coordinates, an (n, 2) array, to keep clear of. Draw the label after
+    the curves it must avoid. Returns the text and its clearance in points.
+    """
+    fig = ax.figure
+    fig.canvas.draw()
+    T = ax.transData
+    a, b = T.transform(np.asarray(p0, float)), T.transform(np.asarray(p1, float))
+    d = (b - a)/np.hypot(*(b - a))
+    if d[0] < 0 or (d[0] == 0 and d[1] < 0):                     # read left to right
+        d = -d
+    n_left = np.array([-(b - a)[1], (b - a)[0]])/np.hypot(*(b - a))
+    ang = np.degrees(np.arctan2(d[1], d[0]))
+    kw = dict(ha='center', va='center', fontsize=fontsize, color=color, zorder=zorder,
+              rotation=ang, rotation_mode='anchor')
+    if halo:
+        kw['path_effects'] = [patheffects.withStroke(linewidth=3, foreground='white')]
+    kw.update(kwargs)
+    t = ax.text(*np.asarray(p0, float), text, **{**kw, 'rotation': 0})
+    renderer = fig.canvas.get_renderer()
+    bb = t.get_window_extent(renderer)
+    w, h = bb.width, bb.height
+    px = fig.dpi/72
+    obs = _obstacles(ax, skip=(t,))
+    if avoid is not None:
+        obs = np.vstack([obs, T.transform(np.asarray(avoid, float))])
+    box = ax.get_window_extent(renderer)
+    gaps = np.linspace(gap[0], gap[1], 12) if np.ndim(gap) else [gap]
+    best = None
+    for s, f, g in ((s, f, g) for s in sides for f in np.linspace(*along, 25) for g in gaps):
+        nrm = s*n_left
+        c = a + f*(b - a) + nrm*(g*px + h/2)
+        q = obs - c
+        u, v = q @ d, q @ np.array([-d[1], d[0]])
+        clear = np.hypot(np.maximum(np.abs(u) - w/2, 0), np.maximum(np.abs(v) - h/2, 0))
+        score = clear.min() if len(clear) else np.inf
+        corners = c + np.array([[sx*w/2, sy*h/2] for sx in (-1, 1) for sy in (-1, 1)]) @ \
+            np.array([d, [-d[1], d[0]]])
+        if not np.all((corners[:, 0] > box.x0) & (corners[:, 0] < box.x1)
+                      & (corners[:, 1] > box.y0) & (corners[:, 1] < box.y1)):
+            score = -np.inf
+        score -= 0.5*px*abs(f - 0.5) + (g - gaps[0])*px/3       # prefer the middle, close
+        if best is None or score > best[0]:
+            best = (score, c)
+    t.set_position(T.inverted().transform(best[1]))
+    t.set_rotation(ang)
+    t.set_rotation_mode('anchor')
+    return t, best[0]/px
 
 
 def circled(ax, xy, text, fontsize=11, zorder=8):
@@ -1971,3 +2078,105 @@ def char_boxes(ax, chars, x0, y, w=1.0, h=1.0, fontsize=13, facecolor='white',
         xs.append(x + w / 2)
     return np.array(xs)
 
+
+
+def chunk_text(ax, xy, chunks, fontsize=13, ha='center', va='baseline', alphas=None,
+               halo=True, zorder=7):
+    """One line of text written in pieces, each with its own colour: an equation whose
+    terms are coloured like the parts of the drawing they name.
+
+    ``chunks`` is a list of ``(text, colour)``; each piece is mathtext or plain text and
+    starts where the one before it ends. ``ha`` places the whole line ('left', 'center'
+    or 'right') at ``xy`` in data coordinates; ``alphas`` (one per chunk) fades pieces in
+    one at a time, the layout staying fixed. Returns the text artists.
+    """
+    fig = ax.figure
+    renderer = fig.canvas.get_renderer()
+    alphas = [1.0]*len(chunks) if alphas is None else list(alphas)
+    pe = HALO if halo else None
+    texts, widths = [], []
+    for (s, c), a in zip(chunks, alphas):
+        t = ax.text(*xy, s, color=c, fontsize=fontsize, ha='left', va=va, zorder=zorder,
+                    alpha=a, path_effects=pe)
+        widths.append(t.get_window_extent(renderer).width/fig.dpi)     # inches
+        texts.append(t)
+    # offsets in inches from xy, so the line holds when the limits change afterwards
+    x = -{'left': 0.0, 'center': 0.5, 'right': 1.0}[ha]*sum(widths)
+    for t, w in zip(texts, widths):
+        t.set_transform(ax.transData + ScaledTranslation(x, 0, fig.dpi_scale_trans))
+        x += w
+    return texts
+
+
+def wrap_on_cone(psi, s, beta, apex, axis, ref):
+    """Points of a flat sector laid onto a cone: the development of a cone run backwards.
+
+    A point of the sector at the angle ``psi`` (radians) and the distance ``s`` from its
+    centre goes to the cone with its apex at ``apex`` (3D), opening along the unit vector
+    ``axis`` with the half angle ``beta`` (radians), at the distance ``s`` from the apex
+    along a generator and at the azimuth ``psi/sin(beta)`` from the unit vector ``ref``
+    (normal to ``axis``). Lengths on the sector stay lengths on the cone, so a sector of
+    the angle 2 pi sin(beta) closes into the whole cone, and ``beta = pi/2`` leaves the
+    sector flat in the plane through the apex normal to ``axis``; stepping ``beta`` between
+    the two unrolls the cone (the back cone of a bevel gear into its virtual spur gear).
+    Returns an (n, 3) array.
+    """
+    psi, s = np.broadcast_arrays(np.atleast_1d(np.asarray(psi, float)),
+                                 np.atleast_1d(np.asarray(s, float)))
+    a = np.asarray(axis, float)
+    a = a/np.linalg.norm(a)
+    u = np.asarray(ref, float)
+    u = u - (u @ a)*a
+    u = u/np.linalg.norm(u)
+    v = np.cross(a, u)
+    phi = psi/np.sin(beta)
+    radial = np.cos(phi)[:, None]*u + np.sin(phi)[:, None]*v
+    return (np.asarray(apex, float) + s[:, None]*(np.cos(beta)*a + np.sin(beta)*radial))
+
+
+def ease(t, t0, t1):
+    """0 before the time ``t0``, 1 after ``t1`` and a smooth step between, with zero speed
+    at both ends: the progress of one stage of an animation (a shim growing, a cone
+    unrolling, a label fading in) at the time ``t``."""
+    x = np.clip((np.asarray(t, float) - t0)/(t1 - t0), 0.0, 1.0)
+    return x*x*(3 - 2*x)
+
+
+class Collector:
+    """A stand-in for an axes that keeps the outlines of the patches drawn on it.
+
+    Pass it where a drawing function wants ``ax`` (``bevel_section``, ``sk.box``) to get
+    the geometry without drawing it: ``.outlines`` holds each patch's vertices, (n, 2), to
+    be laid into a 3D scene, transformed or redrawn frame by frame in an animation.
+    """
+
+    def __init__(self):
+        self.outlines = []
+
+    def add_patch(self, p):
+        self.outlines.append(np.asarray(p.get_xy(), float))
+        return p
+
+
+def shim_stack(ax, face, direction, thickness, width, offset=0.0, layer=1.0,
+               facecolor='#f2e6a0', edgecolor=sk.EDGE, zorder=2.6):
+    """A stack of shims seen edge on, cut through: thin rings of the thickness ``layer``
+    laid against ``face`` (a point on the face they rest on) and built up along the axis
+    ``direction`` (+x, -x, +y or -y) to the total ``thickness``; the last ring is thinner
+    when the total is not a whole number of layers, so a stack can grow in an animation.
+    ``width`` is their height across the axis, starting ``offset`` from ``face``."""
+    d = np.asarray(direction, float)
+    x0, y0 = face
+    k, t = 0, float(thickness)
+    while t > 1e-9:
+        w = min(t, layer)
+        if d[0]:
+            x = x0 + d[0]*k*layer + (0 if d[0] > 0 else -w)
+            sk.box(ax, (x, y0 + offset), w, width, facecolor=facecolor, edgecolor=edgecolor,
+                   zorder=zorder)
+        else:
+            y = y0 + d[1]*k*layer + (0 if d[1] > 0 else -w)
+            sk.box(ax, (x0 + offset, y), width, w, facecolor=facecolor, edgecolor=edgecolor,
+                   zorder=zorder)
+        t -= w
+        k += 1

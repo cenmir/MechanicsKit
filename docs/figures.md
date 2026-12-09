@@ -107,6 +107,9 @@ Inkscape is optional and only needed for the hand-edit round trip. Importing
 | `section(ax, points, hatch=, mirror_y=, mirror_x=)` | a cut face of a housing or cover: hatched in light grey under a black outline, optionally mirrored for the lower half (`mirror_y`) or the left half of an upright part (`mirror_x`) |
 | `retaining_ring(ax, x, r, w, h, internal=)` | a circlip in its groove on a shaft or in a bore |
 | `sk.ring_gear(ax, c, N, m, angle, rim)` | an internal gear; a space on +y at angle 0 |
+| `sk.gear(..., shift=x)`, `sk.gear_outline(..., shift=x)` | a profile-shifted gear: tip and root out by x m, tooth thickened by 2x m tan(phi) at the pitch circle |
+| `sk.gear_tooth(ax, c, N, k, m, angle, shift)` | tooth k of that gear alone, to lay over it in a darker shade and follow one tooth while the gear turns |
+| `sk.flank_angle(N, X, u, c, m, shift=)` | the `angle` for `sk.gear` that puts a flank through X on the line of action u; an animation moves X along the line and gets both gears' angles, so the mesh is computed, not imposed |
 | `sk.planet_angle(N_s, N_p, psi, sun_angle)` | the angle that meshes a planet at psi with the sun; `sk.gear(..., warp=f)` bends a gear (flexspline) |
 | `sk.ring_angle(N_s, N_p, N_r, sun_angle)` | the angle to give `ring_gear` so it meshes with those planets; the ring at angle 0 generally does not |
 | `bevel_section(ax, apex, axis, delta_deg, A0, b, m)` | a straight bevel gear cut through its axis: tooth zone between the back and front cones with tip and root lines running to the apex, the body under it; returns the pitch, tip and root points and the generator and normal per side |
@@ -136,6 +139,11 @@ Inkscape is optional and only needed for the hand-edit round trip. Importing
 | `SVG_GRADIENTS` | `True`: real SVG gradients; set `False` for raster output (animations), which builds them from strips |
 | `logic_trace(ax, t0, t1, level0, edges, y0, h, color)` | a digital signal as a square wave that flips at each time in `edges`; several stack on one axes at different `y0`, as on a logic analyser (boot timing, debounce) |
 | `char_boxes(ax, chars, x0, y, w, h, facecolor, color)` | a string as a row of boxed characters, one per byte of a buffer; colours per box; returns the box centres |
+| `chunk_text(ax, xy, chunks, fontsize, ha, alphas)` | one line of text in pieces `(text, colour)` laid end to end: an equation whose terms take the colours of the parts they name; `alphas` writes it term by term in an animation |
+| `wrap_on_cone(psi, s, beta, apex, axis, ref)` | a flat sector (angle `psi`, distance `s`) laid onto a cone of half angle `beta`, lengths kept; `beta` from the cone's own to pi/2 unrolls it flat (the back cone of a bevel gear) |
+| `ease(t, t0, t1)` | the smooth 0-to-1 progress of one stage of an animation between the times `t0` and `t1`, zero speed at both ends |
+| `shim_stack(ax, face, direction, thickness, width, offset, layer)` | shims edge on against a face, built along an axis direction to a total thickness, the last layer partial: a shim pack that grows in an animation |
+| `Collector()` | an axes stand-in that keeps each patch's outline in `.outlines` instead of drawing it: a 2D part (`bevel_section`) laid into a `Proj` scene, redrawn per frame; `Proj.plot(ax, pts)` draws a 3D polyline |
 
 `python -m mechanicskit.svg_roundtrip fig.svg` reports hand edits (see
 [The hand-edit round trip](#the-hand-edit-round-trip)).
@@ -335,6 +343,11 @@ caption names the quantity the colours show.
 - **Every label has the white outline.** This is Mirza's standing instruction (October
   2026). `sk.label` does it by default since 0.9.4, and so do the labels that `force`,
   `angle`, `dimension` and `axes` draw. A raw `ax.text` passes `path_effects=HALO`.
+- `label_along(ax, p0, p1, text, sides, along, gap)` (sketch_extra) sets a length label
+  parallel to a segment, on the side and at the place that keep it farthest from every
+  line, patch and text already drawn; `gap=(least, most)` searches the offset too. Call it
+  last. For a short segment among circles, fix `sides` and zoom the scene if no place is
+  clear.
 - **Move a label rather than back it.** The outline is the safety net, not the
   placement. In Mirza's words, "move the labels around to not need a background; in
   case the label needs to sit on top of a line, we need a background". White boxes

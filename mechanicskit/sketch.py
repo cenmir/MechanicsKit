@@ -42,7 +42,7 @@ __all__ = [
     "force", "moment_vector", "angle", "right_angle", "dimension", "axes", "triad", "guide", "centreline", "rotation",
     "curl", "radius", "leader", "arrow", "unit_vectors", "direction_line", "break_line", "break_points",
     "bar_outline",
-    "label", "gear_outline", "ring_gear", "planet_angle", "ring_angle", "unit", "normal", "polar", "rot", "arc", "ccw",
+    "label", "gear_outline", "gear_tooth", "flank_angle", "ring_gear", "planet_angle", "ring_angle", "unit", "normal", "polar", "rot", "arc", "ccw",
     "mirror_outline", "outward",
 ]
 
@@ -557,16 +557,19 @@ def helix(ax, xc, r, y0, y1, lead, back=False, color=EDGE, lw=0.8, zorder=3):
                     ls=(0, (3, 2)), zorder=zorder - 0.5)
 
 
-def gear_outline(N, module=1.0, phi_deg=20.0, n_pts=120, ha=1.0, hf=1.25):
+def gear_outline(N, module=1.0, phi_deg=20.0, n_pts=120, ha=1.0, hf=1.25, shift=0.0):
     """The closed outline of an involute spur gear, centred at the origin.
 
     A tooth is centred on the positive y axis. Returns an (n, 2) array. Below
     the base circle the flank continues as a radial line, so the same curve
     serves gears with few teeth, whose root circle lies inside the base circle.
-    ``ha`` and ``hf`` are the addendum and dedendum in modules.
+    ``ha`` and ``hf`` are the addendum and dedendum in modules. ``shift`` is the
+    profile shift x: the tip and root circles move out by x*module and the tooth
+    at the pitch circle thickens to module*(pi/2 + 2x tan(phi)).
     """
     phi = np.radians(phi_deg)
     pr = module*N/2
+    ha, hf = ha + shift, hf - shift
     br, tr, rr = pr*np.cos(phi), pr + ha*module, pr - hf*module
     t_tip = np.sqrt((tr/br)**2 - 1)
 
@@ -583,7 +586,7 @@ def gear_outline(N, module=1.0, phi_deg=20.0, n_pts=120, ha=1.0, hf=1.25):
     alpha_p = np.sqrt((pr/br)**2 - 1)
     inv_at_pitch = np.arctan2(br*(np.sin(alpha_p) - alpha_p*np.cos(alpha_p)),
                               br*(np.cos(alpha_p) + alpha_p*np.sin(alpha_p)))
-    rot = np.pi/(2*N) + inv_at_pitch
+    rot = np.pi/(2*N) + 2*shift*np.tan(phi)/N + inv_at_pitch
     pitch = 2*np.pi/N
 
     def turned(x, y, ang):
@@ -608,7 +611,7 @@ def gear_outline(N, module=1.0, phi_deg=20.0, n_pts=120, ha=1.0, hf=1.25):
 
 
 def gear(ax, centre, N, module=1.0, angle=0.0, phi_deg=20.0, facecolor=STEEL,
-         edgecolor=STEEL_EDGE, zorder=2, hub_ratio=0.18, warp=None):
+         edgecolor=STEEL_EDGE, zorder=2, hub_ratio=0.18, warp=None, shift=0.0, lw=LW):
     """A spur gear with ``N`` teeth, turned by ``angle`` degrees, with a hub.
 
     The pitch radius is ``module*N/2``; at ``angle=0`` a tooth points along +y.
@@ -617,17 +620,18 @@ def gear(ax, centre, N, module=1.0, angle=0.0, phi_deg=20.0, facecolor=STEEL,
     is a function dr(theta) of the polar angle in the figure (radians) that
     moves every point of the outline outwards by dr: the flexspline of a strain
     wave gear, bent into an ellipse, is ``lambda t: w0*np.cos(2*(t - psi))``.
-    ``hub_ratio=0`` leaves out the hub.
+    ``hub_ratio=0`` leaves out the hub. ``shift`` is the profile shift x, as in
+    ``gear_outline``.
     """
     c = _xy(centre)
     t = np.radians(angle)
     R = np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]])
-    pts = gear_outline(N, module, phi_deg) @ R.T
+    pts = gear_outline(N, module, phi_deg, shift=shift) @ R.T
     if warp is not None:
         th = np.arctan2(pts[:, 1], pts[:, 0])
         pts = pts*(1 + warp(th)/np.hypot(pts[:, 0], pts[:, 1]))[:, None]
     patch = Polygon(pts + c, closed=True, facecolor=facecolor, edgecolor=edgecolor,
-                    lw=LW, zorder=zorder)
+                    lw=lw, zorder=zorder)
     ax.add_patch(patch)
     if hub_ratio > 0:
         hub(ax, c, hub_ratio*module*N/2, zorder=zorder + 1)
@@ -686,6 +690,61 @@ def ring_angle(N_sun, N_planet, N_ring, sun_angle=0.0, psi=90.0):
     th = planet_angle(N_sun, N_planet, psi, sun_angle)
     f_p = N_planet*(psi - 90.0 - th)/360.0                            # planet tooth phase towards psi
     return (psi - 90.0 - f_p*360.0/N_ring) % (360.0/N_ring)
+
+
+def gear_tooth(ax, centre, N, k=0, module=1.0, angle=0.0, phi_deg=20.0, shift=0.0,
+               facecolor=STEEL_EDGE, edgecolor=STEEL_EDGE, lw=LW, zorder=2.5):
+    """Tooth ``k`` of the gear that ``gear`` draws with the same arguments, alone, from the
+    middle of the space before it to the middle of the space after it and down to a little
+    inside the root circle: lay it over the gear to mark one tooth while the gear turns.
+    """
+    c = _xy(centre)
+    pts = gear_outline(N, module, phi_deg, shift=shift)
+    t = np.radians(angle) + 2*np.pi*k/N
+    ang = np.arctan2(pts[:, 0], pts[:, 1])                       # from the +y axis, clockwise
+    half = np.pi/N
+    inside = np.abs(ang) <= half
+    first_out = np.argmin(inside)                                 # roll so the tooth is one run
+    pts, ang, inside = (np.roll(v, -first_out, axis=0) for v in (pts, ang, inside))
+    run = pts[inside]
+    a0, a1 = ang[inside][0], ang[inside][-1]
+    r_in = module*(N/2 - 1.25 + shift) - 0.4*module
+    foot = np.array([[r_in*np.sin(a), r_in*np.cos(a)] for a in (a1, a0)])
+    poly = np.vstack([run, foot])
+    R = np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]])
+    patch = Polygon(poly @ R.T + c, closed=True, facecolor=facecolor, edgecolor=edgecolor,
+                    lw=lw, zorder=zorder)
+    ax.add_patch(patch)
+    return patch
+
+
+def flank_angle(N, point, direction, centre=(0.0, 0.0), module=1.0, phi_deg=20.0, shift=0.0,
+                k=0):
+    """The ``angle`` (degrees) to give ``gear`` so that a flank of tooth ``k`` passes through
+    ``point`` on a line of action of the given ``direction``.
+
+    The line must touch the base circle, at T. The flank through the point is the involute
+    unwound from the base circle by the string T-point, so its length L fixes the angle:
+    as the gear turns by an angle, the contact runs L = r_b*angle along the line. Which of
+    the two flanks of the tooth it is follows from the sense the string runs in. Raises
+    ValueError when the line does not touch the base circle.
+    """
+    O, X, u = _xy(centre), _xy(point), _unit(direction)
+    phi = np.radians(phi_deg)
+    rb = module*N*np.cos(phi)/2
+    T = O + (X - O) - ((X - O) @ u)*u                            # foot from the centre on the line
+    if abs(np.hypot(*(T - O)) - rb) > 1e-6*max(rb, 1.0):
+        raise ValueError('the line of action does not touch the base circle')
+    L = (X - T) @ u
+    e = np.sign(L)*u if L else u
+    L = abs(L)
+    gT = np.arctan2(*(T - O)[::-1])
+    rot = np.pi/(2*N) + 2*shift*np.tan(phi)/N + np.tan(phi) - phi
+    if e @ np.array([-np.sin(gT), np.cos(gT)]) > 0:              # string runs anticlockwise
+        a = gT + L/rb - np.pi/2 - rot                             # the left flank
+    else:
+        a = gT - L/rb - np.pi/2 + rot                             # the right flank
+    return np.degrees(a - 2*np.pi*k/N)
 
 
 def hub(ax, centre, r, zorder=3):
